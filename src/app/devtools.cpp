@@ -6,6 +6,8 @@
 #include "lib/graphics/gfx.h"
 #include "lib/graphics/glass.h"
 #include "lib/runtime/log.h"
+#include "config/demo.h"
+#include "config/settings.h"
 #include "lib/graphics/surface.h"
 #include "features/control-center/components/control-center.h"
 #include "features/dock/components/dock.h"
@@ -74,6 +76,7 @@ void App::debug_command(int cmd, int arg) {
     case 72: debugFocusPin_ = arg != 0; break;
     case 73: focus_skip(); break;
     case 74: focus_adjust(arg - 100); break;
+    case 77: set_demo(arg != 0); break;
     case 76:
         open_settings();
         if (settingsWnd_) settingsWnd_->debug_view(arg, true);
@@ -102,6 +105,35 @@ void App::debug_command(int cmd, int arg) {
     default: break;
     }
     wake();
+}
+
+void App::set_demo(bool on) {
+    auto& dm = demo();
+    if (dm.on == on) return;
+    if (on) {
+        dm.dir = local_data_dir() + L"\\demo";
+        dm.startTick = GetTickCount64();
+        dm.savedLanguage = settings().language;
+        dm.on = true;
+        settings().language = L"en"; // the README is in English (never saved, see config/settings.cpp)
+    } else {
+        dm.on = false;
+        settings().language = dm.savedLanguage;
+    }
+    // Glass samples the (sample) wallpaper instead of the live desktop while the demo runs.
+    gfx::Backdrop::get().set_force_wallpaper(on);
+    gfx::Backdrop::get().wallpaper_changed();
+    lyricsKey_.clear();
+    lyrics.reset();
+    fetch_lyrics_if_needed();
+    if (launcher_) launcher_->reload_user();
+    if (island_) {
+        island_->media_changed();
+        island_->artwork_changed();
+    }
+    if (on) apply_settings();
+    else settings_changed();
+    for (Surface* s : all_surfaces()) s->invalidate();
 }
 
 void App::snapshot(const std::wstring& path) {

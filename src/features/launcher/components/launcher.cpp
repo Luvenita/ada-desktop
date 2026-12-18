@@ -4,6 +4,7 @@
 #include "lib/runtime/dispatch.h"
 #include "config/i18n.h"
 #include "config/settings.h"
+#include "config/demo.h"
 #include "lib/windows/power.h"
 #include "lib/windows/shell.h"
 
@@ -84,7 +85,20 @@ bool Launcher::init() {
 void Launcher::load_user() {
     if (userLoaded_) return;
     userLoaded_ = true;
-    bg_run([] {
+    bool demoMode = demo_on();
+    bg_run([demoMode] {
+        if (demoMode) { // sample identity for screenshots (config/demo.h)
+            ComPtr<IWICBitmapSource> pic = gfx::decode_image_file(demo_file(L"avatar.png"), 96);
+            ui_post([pic] {
+                auto* l = App::get().launcher();
+                if (!l) return;
+                l->userName_ = L"Ada User";
+                l->avatarSrc_ = pic;
+                l->avatar_.Reset();
+                l->invalidate();
+            });
+            return;
+        }
         std::wstring name;
         wchar_t buf[256];
         ULONG n = (ULONG)std::size(buf);

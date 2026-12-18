@@ -2,6 +2,7 @@
 #include "lib/graphics/glass.h"
 #include "lib/graphics/gfx.h"
 #include "lib/runtime/log.h"
+#include "config/demo.h"
 
 #include <d3dcompiler.h>
 
@@ -697,6 +698,8 @@ void Backdrop::reset() {
     if (d) d->reset();
 }
 std::wstring Backdrop::wallpaper_path() {
+    if (demo_on() && GetFileAttributesW(demo_file(L"wallpaper.png").c_str()) != INVALID_FILE_ATTRIBUTES)
+        return demo_file(L"wallpaper.png");
     std::wstring path;
     ComPtr<IDesktopWallpaper> wp;
     if (SUCCEEDED(CoCreateInstance(__uuidof(DesktopWallpaper), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&wp)))) {

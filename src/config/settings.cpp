@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "config/settings.h"
+#include "config/demo.h"
 #include "lib/runtime/log.h"
 
 #include <winrt/Windows.Data.Json.h>
@@ -118,7 +119,8 @@ void settings_save_now() {
     try {
         auto& s = g_settings;
         J::JsonObject o;
-        o.SetNamedValue(L"language", J::JsonValue::CreateStringValue(s.language));
+        // Demo mode switches the language for screenshots only: never persist that.
+        o.SetNamedValue(L"language", J::JsonValue::CreateStringValue(demo_on() ? demo().savedLanguage : s.language));
         o.SetNamedValue(L"settingsDark", J::JsonValue::CreateBooleanValue(s.settingsDark));
         o.SetNamedValue(L"islandTheme", J::JsonValue::CreateNumberValue((int)s.islandTheme));
         o.SetNamedValue(L"islandStyle", J::JsonValue::CreateNumberValue((int)s.islandStyle));

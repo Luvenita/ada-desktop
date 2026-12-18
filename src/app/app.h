@@ -109,6 +109,7 @@ public:
     void snapshot(const std::wstring& path);
     bool snapshotWallpaper_ = false;
     bool debugFocusPin_ = false; // focus widget ignores focus loss (snapshot tooling)
+    void set_demo(bool on);      // README screenshot mode with sample data (config/demo.h)
 
 private:
     App() = default;

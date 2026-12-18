@@ -4,6 +4,7 @@
 #include "lib/runtime/dispatch.h"
 #include "lib/runtime/log.h"
 #include "config/settings.h"
+#include "config/demo.h"
 
 #include <cwchar>
 #include <deque>
@@ -2501,6 +2502,30 @@ std::vector<int> Catalog::recently_installed(int n) const {
 }
 
 const std::vector<CatalogFile>& Catalog::recent_files() const {
+    if (demo_on()) { // sample files from %LOCALAPPDATA%\Ada\demo\files
+        static std::vector<CatalogFile> sample;
+        if (sample.empty()) {
+            std::wstring dir = demo_file(L"files");
+            WIN32_FIND_DATAW fd{};
+            HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &fd);
+            if (h != INVALID_HANDLE_VALUE) {
+                do {
+                    if (fd.cFileName[0] == L'.') continue;
+                    CatalogFile f;
+                    f.name = fd.cFileName;
+                    f.path = dir + L"\\" + fd.cFileName;
+                    f.folder = L"Documents";
+                    f.isFolder = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+                    ULARGE_INTEGER t{{fd.ftLastWriteTime.dwLowDateTime, fd.ftLastWriteTime.dwHighDateTime}};
+                    f.modified = (long long)(t.QuadPart / 10000000ULL) - 11644473600LL;
+                    sample.push_back(std::move(f));
+                } while (FindNextFileW(h, &fd));
+                FindClose(h);
+            }
+            std::sort(sample.begin(), sample.end(), [](auto& a, auto& b) { return a.modified > b.modified; });
+        }
+        return sample;
+    }
     return d->recentFiles;
 }
 

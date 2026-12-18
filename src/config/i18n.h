@@ -66,7 +66,7 @@ namespace ada {
     X(LanguageDesc, "Language for the settings window and the island. Windows is not affected.",            \
       "Ayarlar penceresi ve island için dil. Windows dili etkilenmez.")                                     \
     X(IslandThemeTitle, "Island Theme", "Island Teması")                                                    \
-    X(IslandThemeDesc, "Choose Gradient, Frosted glass, or solid black for the menu, music player, and file shelf.", \
+    X(IslandThemeDesc, "Gradient, frosted glass or solid black for the menu, player and shelf.", \
       "Menü, müzik çalar ve dosya rafı için Gradyan, Buzlu cam veya tam siyah seçin.")                      \
     X(Gradient, "Gradient", "Gradyan")                                                                      \
     X(FrostedGlass, "Frosted glass", "Buzlu cam")                                                           \

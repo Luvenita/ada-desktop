@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "features/panels/api/notes.h"
 #include "lib/runtime/log.h"
+#include "config/demo.h"
 
 #include <winrt/Windows.Data.Json.h>
 
@@ -76,13 +77,26 @@ void Notes::save_soon() {
     timer_ = SetTimer(nullptr, 0, 600, save_proc);
 }
 
+namespace {
+bool demo_today(int y, int m, int d) {
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    return st.wYear == y && st.wMonth == m && st.wDay == d;
+}
+} // namespace
+
 const std::vector<std::wstring>& Notes::get(int y, int m, int d) const {
     static const std::vector<std::wstring> empty;
+    if (demo_on()) { // sample notes on today only
+        static const std::vector<std::wstring> sample{L"Design review at 14:00", L"Pick up the new keyboard"};
+        return demo_today(y, m, d) ? sample : empty;
+    }
     auto it = data_.find(key(y, m, d));
     return it == data_.end() ? empty : it->second;
 }
 
 bool Notes::has(int y, int m, int d) const {
+    if (demo_on()) return demo_today(y, m, d);
     auto it = data_.find(key(y, m, d));
     return it != data_.end() && !it->second.empty();
 }

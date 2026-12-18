@@ -68,6 +68,12 @@ private:
     void build_rows();
     void build_recs();
     void load_user();
+public:
+    void reload_user() { // demo mode toggled (app/devtools.cpp)
+        userLoaded_ = false;
+        load_user();
+    }
+private:
     ID2D1Bitmap1* app_bitmap(int app);
     ID2D1Bitmap1* file_bitmap(const std::wstring& path);
     void draw_app_icon(Canvas& c, int app, D2D1_RECT_F r);

@@ -3,6 +3,7 @@
 #include "lib/runtime/dispatch.h"
 #include "lib/graphics/gfx.h"
 #include "lib/runtime/log.h"
+#include "config/demo.h"
 
 #include <winrt/Windows.Media.Control.h>
 #include <winrt/Windows.Storage.Streams.h>
@@ -237,12 +238,34 @@ void Media::shutdown() {
     });
 }
 
+namespace {
+// Demo mode (config/demo.h): a sample track instead of what is really playing.
+constexpr int kDemoStartMs = 64000, kDemoDurationMs = 213000;
+int demo_position_ms() {
+    return (int)((kDemoStartMs + (GetTickCount64() - demo().startTick)) % kDemoDurationMs);
+}
+} // namespace
+
 MediaInfo Media::info() const {
     std::lock_guard lk(d->mx);
+    if (demo_on()) {
+        MediaInfo i;
+        i.hasSession = i.playing = i.canPrev = i.canNext = i.canSeek = true;
+        i.title = L"Golden Hour";
+        i.artist = L"Nova Lane";
+        i.album = L"Night Signals";
+        i.app = d->info.app;
+        i.positionMs = demo_position_ms();
+        i.stampTick = GetTickCount64();
+        i.durationMs = kDemoDurationMs;
+        i.artVersion = 0xDE40;
+        return i;
+    }
     return d->info;
 }
 
 int Media::live_position_ms() const {
+    if (demo_on()) return demo_position_ms();
     std::lock_guard lk(d->mx);
     const auto& i = d->info;
     if (!i.hasSession) return 0;
@@ -253,11 +276,16 @@ int Media::live_position_ms() const {
 }
 
 ComPtr<IWICBitmapSource> Media::artwork() const {
+    if (demo_on()) {
+        static ComPtr<IWICBitmapSource> cover = gfx::decode_image_file(demo_file(L"cover.png"), 512);
+        return cover;
+    }
     std::lock_guard lk(d->mx);
     return d->art;
 }
 
 uint32_t Media::accent() const {
+    if (demo_on()) return 0xFF8A4C; // matches the sample cover
     std::lock_guard lk(d->mx);
     return d->accent;
 }

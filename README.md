@@ -6,6 +6,30 @@ menu bar, dynamic island, control center, dock and launcher, while staying near 
 
 > Ada is an independent project. It is not affiliated with Apple or Microsoft.
 
+![Ada on the desktop: menu bar, dynamic island and dock](docs/images/desktop.jpg)
+
+## Screenshots
+
+<table>
+  <tr>
+    <td align="center"><b>Dynamic island: now playing</b><br><img src="docs/images/island-player.png" width="400" alt="Island music player"></td>
+    <td align="center"><b>Synced lyrics</b><br><img src="docs/images/island-lyrics.png" width="400" alt="Island lyrics"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Control center</b><br><img src="docs/images/control-center.png" width="320" alt="Control center"></td>
+    <td align="center"><b>Launcher</b><br><img src="docs/images/launcher.png" width="420" alt="Launcher"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Focus timer</b><br><img src="docs/images/focus-timer.png" width="340" alt="Focus timer"></td>
+    <td align="center"><b>Calendar with notes</b><br><img src="docs/images/calendar.png" width="320" alt="Calendar"></td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center"><b>Settings</b><br><img src="docs/images/settings.png" width="700" alt="Settings window"></td>
+  </tr>
+</table>
+
+<sub>Screenshots use Ada's demo mode: sample user, song, lyrics, files and a generated wallpaper.</sub>
+
 ## Features
 
 - **Menu bar**: status icons (Wi-Fi, Bluetooth, sound, battery, clock), smart auto-hide over maximized
@@ -43,6 +67,9 @@ Run `Ada.exe`. Settings live in `%APPDATA%\Ada`, logs in `%LOCALAPPDATA%\Ada\ada
 If Ada exits unexpectedly, a small watchdog process restores the Windows taskbar.
 
 Developer commands for a running instance: `tools\ada-debug.ps1 -Cmd <n> [-Arg <n>]` (see the script header).
+
+README screenshots are taken in demo mode, which replaces personal data with samples: run `tools\make-demo-assets.ps1`,
+then `tools\ada-debug.ps1 -Cmd 77 -Arg 1` (demo on) and `-Cmd 30 -Arg 1` (snapshot to `%LOCALAPPDATA%\Ada\snap.png`).
 
 ## Windows 11
 

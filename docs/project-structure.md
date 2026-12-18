@@ -15,7 +15,7 @@ src
 +-- components          # shared UI building blocks used by several features
 |                       # (theme colours, widgets, springs, hit lists, text box)
 |
-+-- config              # global configuration: persisted settings, TR/EN strings
++-- config              # global configuration: persisted settings, TR/EN strings, demo mode (screenshots)
 |
 +-- features            # feature based modules (one folder per user-facing feature)
 |

@@ -11,6 +11,7 @@
 #include "features/dock/components/dock.h"
 #include "features/focus-timer/components/focus-panel.h"
 #include "lib/windows/os-version.h"
+#include "config/demo.h"
 #include "features/island/components/island.h"
 #include "features/launcher/components/launcher.h"
 #include "features/menu-bar/components/menu-bar.h"
@@ -194,6 +195,24 @@ void App::fetch_lyrics_if_needed() {
     std::wstring key = mi.artist + L"\x1f" + mi.title;
     if (key == lyricsKey_) return;
     lyricsKey_ = key;
+    if (demo_on()) { // original sample lyrics, no network request
+        auto l = std::make_shared<sys::Lyrics>();
+        l->synced = true;
+        const wchar_t* lines[] = {L"City lights are fading into blue", L"We keep driving till the night is new",
+                                  L"Radio low, your hand out in the wind", L"Every mile feels like we begin",
+                                  L"Golden hour, hold it in your eyes", L"Chasing echoes under open skies",
+                                  L"Nothing here but you and the road", L"Golden hour, take the long way home"};
+        int t = 40000;
+        for (int round = 0; round < 4; ++round)
+            for (auto* s : lines) {
+                l->lines.push_back({t, s});
+                t += 5200;
+            }
+        lyrics = l;
+        lyricsLoading = false;
+        if (island_) island_->lyrics_changed();
+        return;
+    }
     lyrics.reset();
     lyricsLoading = true;
     std::wstring cache = local_data_dir() + L"\\lyrics";

@@ -1,6 +1,7 @@
 #pragma once
 // Battery state (event-driven, no polling) and session power actions.
 #include <functional>
+#include "config/demo.h"
 
 namespace ada::sys {
 
@@ -18,7 +19,10 @@ class Power {
 public:
     bool init();
     void shutdown();
-    BatteryState state() const { return state_; }
+    BatteryState state() const {
+        if (demo_on()) return BatteryState{true, 82, false, false, 4 * 3600 + 25 * 60, false}; // sample (config/demo.h)
+        return state_;
+    }
     std::function<void(const BatteryState& before, const BatteryState& now)> on_changed; // UI thread
 
     static void sleep();

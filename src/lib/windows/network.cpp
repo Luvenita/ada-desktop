@@ -2,6 +2,7 @@
 #include "lib/windows/network.h"
 #include "lib/runtime/dispatch.h"
 #include "lib/runtime/log.h"
+#include "config/demo.h"
 
 #include <wlanapi.h>
 #include <winrt/Windows.Devices.Radios.h>
@@ -526,6 +527,7 @@ bool Wifi::connected() const {
 }
 
 std::wstring Wifi::current_ssid() const {
+    if (demo_on()) return L"Home Wi-Fi";
     std::lock_guard lk(d->st->stateMx);
     return d->st->currentSsid;
 }
