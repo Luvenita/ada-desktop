@@ -246,7 +246,8 @@ std::wstring build_cache_path(const std::wstring& cacheDir,
                               const std::wstring& artist,
                               const std::wstring& title) {
     if (cacheDir.empty()) return {};
-    std::string key = to_utf8(to_lower_invariant(artist));
+    // "v2:" = stricter matching rules; older cache entries (possibly wrong search guesses) are ignored.
+    std::string key = "v2:" + to_utf8(to_lower_invariant(artist));
     key.push_back('\n');
     key += to_utf8(to_lower_invariant(title));
 
@@ -470,6 +471,7 @@ std::optional<double> json_optional_number(const JsonObject& obj, const wchar_t*
 struct Candidate {
     bool synced = false;
     double durationDiff = 1e9;
+    std::wstring artistName; // as LRCLIB knows it
     std::wstring rawText;
     Lyrics parsed;
 };
@@ -485,14 +487,16 @@ std::optional<Candidate> extract_candidate(const JsonObject& obj, int durationSe
     if (auto syncedText = json_optional_string(obj, L"syncedLyrics")) {
         Lyrics parsed = parse_lrc(*syncedText);
         if (!parsed.lines.empty()) {
-            return Candidate{true, diff, std::move(*syncedText), std::move(parsed)};
+            return Candidate{true, diff, json_optional_string(obj, L"artistName").value_or(L""), std::move(*syncedText),
+                             std::move(parsed)};
         }
     }
 
     if (auto plainText = json_optional_string(obj, L"plainLyrics")) {
         Lyrics parsed = parse_plain_lyrics(*plainText);
         if (!parsed.lines.empty()) {
-            return Candidate{false, diff, std::move(*plainText), std::move(parsed)};
+            return Candidate{false, diff, json_optional_string(obj, L"artistName").value_or(L""), std::move(*plainText),
+                             std::move(parsed)};
         }
     }
 
@@ -588,11 +592,30 @@ Lyrics parse_lrc(const std::wstring& lrc) {
     return out;
 }
 
+// Letters and digits only, lower case: "Ayten Alpman - Topic" -> "aytenalpmantopic".
+std::wstring artist_key(const std::wstring& s) {
+    std::wstring r;
+    for (wchar_t ch : to_lower_invariant(s))
+        if (iswalnum(ch)) r.push_back(ch);
+    return r;
+}
+
+// A search hit is only trusted when it is by the same artist (one name contains the other, so a YouTube
+// channel such as "Artist - Topic" or "ArtistVEVO" still matches).
+bool same_artist(const std::wstring& ours, const std::wstring& theirs) {
+    std::wstring a = artist_key(ours), b = artist_key(theirs);
+    if (a.empty() || b.empty()) return false;
+    return a.find(b) != std::wstring::npos || b.find(a) != std::wstring::npos;
+}
+
 std::optional<Lyrics> fetch_lyrics(const std::wstring& artist, const std::wstring& title,
                                    const std::wstring& album, int durationSec,
                                    const std::wstring& cacheDir) {
     try {
         if (artist.empty() && title.empty()) return std::nullopt;
+        // Films and episodes (Netflix, YouTube videos ...) also report "now playing": songs are never this long.
+        constexpr int kMaxSongSec = 15 * 60;
+        if (durationSec > kMaxSongSec) return std::nullopt;
 
         std::wstring cachePath = build_cache_path(cacheDir, artist, title);
         std::optional<Lyrics> cached;
@@ -625,8 +648,10 @@ std::optional<Lyrics> fetch_lyrics(const std::wstring& artist, const std::wstrin
             }
         }
 
-        // 2) Fallback to /api/search, picking the best duration match (preferring synced).
-        if (!title.empty()) {
+        // 2) Fallback to /api/search, picking the best duration match (preferring synced). Only results by the
+        //    same artist and (when known) of the same length are accepted: a title-only match is a guess and
+        //    shows unrelated lyrics, e.g. for a video whose title happens to match some song.
+        if (!title.empty() && !artist.empty()) {
             std::wstring path = L"/api/search?track_name=" + url_encode_utf8(title);
             if (!artist.empty()) {
                 path += L"&artist_name=" + url_encode_utf8(artist);
@@ -649,6 +674,8 @@ std::optional<Lyrics> fetch_lyrics(const std::wstring& artist, const std::wstrin
 
                             auto cand = extract_candidate(item, durationSec);
                             if (!cand) continue;
+                            if (!same_artist(artist, cand->artistName)) continue;
+                            if (durationSec > 0 && cand->durationDiff > 8.0) continue;
 
                             if (cand->synced) {
                                 if (!bestSynced || cand->durationDiff < bestSynced->durationDiff) {
