@@ -1,0 +1,67 @@
+[
+  {
+    "id": "daybreak",
+    "nameTr": "Gün Doğumu",
+    "nameEn": "Daybreak",
+    "description": "Gentle harp arpeggios, shimmering chimes, and warm synth pads build into a calm, uplifting morning melody with soft birdsong at the end.",
+    "durationMs": 65000,
+    "startMs": 0,
+    "playMs": 12000,
+    "loop": false,
+    "loudness": "normal",
+    "gainDb": 0,
+    "bestFor": "focus"
+  },
+  {
+    "id": "vibration",
+    "nameTr": "Titreşim",
+    "nameEn": "Vibration",
+    "description": "Low, muted rhythmic smartphone vibration buzzes in steady short pulses with a subtle, non-intrusive intensity.",
+    "durationMs": 8000,
+    "startMs": 150,
+    "playMs": 4000,
+    "loop": true,
+    "loudness": "quiet",
+    "gainDb": 6,
+    "bestFor": "both"
+  },
+  {
+    "id": "alarm",
+    "nameTr": "Klasik Alarm",
+    "nameEn": "Classic Alarm",
+    "description": "Sharp, high-pitched electronic alarm clock beeps that escalate from single pulses to rapid double and quadruple bursts with urgent intensity.",
+    "durationMs": 7800,
+    "startMs": 0,
+    "playMs": 7500,
+    "loop": true,
+    "loudness": "loud",
+    "gainDb": -5,
+    "bestFor": "break"
+  },
+  {
+    "id": "digital",
+    "nameTr": "Dijital",
+    "nameEn": "Digital",
+    "description": "Crisp, bright four-pulse digital watch beeps repeating steadily every second with a brisk, insistent electronic tone.",
+    "durationMs": 8000,
+    "startMs": 0,
+    "playMs": 4000,
+    "loop": true,
+    "loudness": "loud",
+    "gainDb": -5,
+    "bestFor": "break"
+  },
+  {
+    "id": "ringing",
+    "nameTr": "Zil Sesi",
+    "nameEn": "Alarm Bell",
+    "description": "Loud, retro mechanical twin-bell alarm clock ringing continuously in a bright metallic clatter that fades into a brief chime.",
+    "durationMs": 3500,
+    "startMs": 0,
+    "playMs": 3500,
+    "loop": true,
+    "loudness": "loud",
+    "gainDb": -6,
+    "bestFor": "break"
+  }
+]

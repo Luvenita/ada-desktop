@@ -1,0 +1,38 @@
+#pragma once
+// Battery state (event-driven, no polling) and session power actions.
+#include <functional>
+
+namespace ada::sys {
+
+struct BatteryState {
+    bool hasBattery = false;
+    int percent = 100;
+    bool charging = false;
+    bool acOnline = true;
+    int secondsLeft = -1;   // -1 unknown
+    bool saver = false;
+    bool operator==(const BatteryState&) const = default;
+};
+
+class Power {
+public:
+    bool init();
+    void shutdown();
+    BatteryState state() const { return state_; }
+    std::function<void(const BatteryState& before, const BatteryState& now)> on_changed; // UI thread
+
+    static void sleep();
+    static void restart();
+    static void power_off();
+    static void sign_out();
+    static void lock();
+
+private:
+    void refresh();
+    static ULONG CALLBACK callback(PVOID ctx, ULONG type, PVOID setting);
+    BatteryState state_;
+    HPOWERNOTIFY h_[3]{};
+    std::atomic<bool> pending_{false};
+};
+
+} // namespace ada::sys

@@ -1,0 +1,19 @@
+# Build output (tools/build.ps1 builds to %USERPROFILE%\ada-build, these cover manual builds)
+build/
+out/
+.vs/
+.vscode/
+CMakeUserPresets.json
+*.user
+
+# Local tooling
+.claude/
+
+# Internal working notes for AI-assisted tasks
+docs/tasks/
+
+# Old screenshots: outdated and some show personal screen content. Add fresh ones deliberately.
+docs/screenshots/
+
+# Sound whose redistribution license is unknown (Ada skips missing sounds automatically)
+assets/sounds/vibration.mp3
