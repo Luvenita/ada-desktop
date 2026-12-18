@@ -37,7 +37,7 @@ struct Settings {
     bool replaceStart = true;             // Win key / dock Start open Ada's launcher, not Windows Start
     bool replaceOsd = true;               // hide the Windows volume/media flyout
     bool hookWinA = true;                 // Win+A opens Ada's control center
-    bool autostart = false;
+    bool autostart = true;                // start with Windows (Run key); can be turned off in Settings
     bool clock24h = true;
     bool batteryPercent = true;
     bool batteryActivity = true;          // island live activity on plug/unplug/low

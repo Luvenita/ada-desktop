@@ -285,17 +285,22 @@ void set_start_hook_enabled(bool enabled) { g_startEnabled = enabled; }
 
 void set_autostart(bool on) {
     HKEY key;
-    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", 0, KEY_SET_VALUE,
-                      &key) != ERROR_SUCCESS)
+    LSTATUS st = RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", 0,
+                               KEY_SET_VALUE | KEY_QUERY_VALUE, &key);
+    if (st != ERROR_SUCCESS) {
+        ADA_LOG(L"autostart: cannot open the Run key (%ld)", (long)st);
         return;
+    }
     if (on) {
         wchar_t exe[MAX_PATH * 2];
         GetModuleFileNameW(nullptr, exe, (DWORD)std::size(exe));
         std::wstring v = L"\"" + std::wstring(exe) + L"\"";
-        RegSetValueExW(key, L"Ada", 0, REG_SZ, reinterpret_cast<const BYTE*>(v.c_str()),
-                       (DWORD)((v.size() + 1) * sizeof(wchar_t)));
-    } else {
-        RegDeleteValueW(key, L"Ada");
+        st = RegSetValueExW(key, L"Ada", 0, REG_SZ, reinterpret_cast<const BYTE*>(v.c_str()),
+                            (DWORD)((v.size() + 1) * sizeof(wchar_t)));
+        ADA_LOG(L"autostart on: %s (%ld)", v.c_str(), (long)st);
+    } else if (RegQueryValueExW(key, L"Ada", nullptr, nullptr, nullptr, nullptr) == ERROR_SUCCESS) {
+        st = RegDeleteValueW(key, L"Ada");
+        ADA_LOG(L"autostart off (%ld)", (long)st);
     }
     RegCloseKey(key);
 }
