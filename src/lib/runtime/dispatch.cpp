@@ -46,6 +46,19 @@ void worker_main() {
     winrt::uninit_apartment();
 }
 
+HWND g_sessionWnd = nullptr;
+std::function<void()> g_onSessionEnd;
+
+// Hidden top-level window: message-only windows do not receive the shutdown / log-off broadcast.
+LRESULT CALLBACK SessionProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (m == WM_QUERYENDSESSION) return TRUE;
+    if (m == WM_ENDSESSION) {
+        if (w && g_onSessionEnd) g_onSessionEnd();
+        return 0;
+    }
+    return DefWindowProcW(h, m, w, l);
+}
+
 LRESULT CALLBACK MsgProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m == g_msgId) {
         dispatch_drain();
@@ -65,6 +78,13 @@ void dispatch_init() {
     wc.lpszClassName = L"Ada.Dispatch";
     RegisterClassW(&wc);
     g_msgWnd = CreateWindowExW(0, wc.lpszClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, wc.hInstance, nullptr);
+    WNDCLASSW sc{};
+    sc.lpfnWndProc = SessionProc;
+    sc.hInstance = wc.hInstance;
+    sc.lpszClassName = L"Ada.Session";
+    RegisterClassW(&sc);
+    g_sessionWnd = CreateWindowExW(WS_EX_TOOLWINDOW, sc.lpszClassName, L"", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr,
+                                   sc.hInstance, nullptr); // never shown
     g_stop = false;
     for (int i = 0; i < 3; ++i) g_workers.emplace_back(worker_main);
 }
@@ -83,6 +103,8 @@ void dispatch_shutdown() {
     g_workers.clear();
     if (g_msgWnd) DestroyWindow(g_msgWnd);
     g_msgWnd = nullptr;
+    if (g_sessionWnd) DestroyWindow(g_sessionWnd);
+    g_sessionWnd = nullptr;
 }
 
 void ui_post(std::function<void()> fn) {
@@ -105,6 +127,8 @@ void bg_run(std::function<void()> fn) {
 }
 
 bool on_ui_thread() { return GetCurrentThreadId() == g_uiThread; }
+
+void set_session_end_handler(std::function<void()> fn) { g_onSessionEnd = std::move(fn); }
 
 void dispatch_drain() {
     std::deque<std::function<void()>> batch;

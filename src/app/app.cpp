@@ -136,6 +136,13 @@ bool App::init() {
     bluetooth.on_changed = netChanged;
 
     sys::shell::start_taskbar_guard();
+    // Shutdown / log-off ends the process without a normal exit: leave the Windows taskbar and flyout
+    // as they were, so a session without Ada (autostart off) is never stuck with a hidden taskbar.
+    set_session_end_handler([] {
+        sys::shell::stop_taskbar_guard();
+        sys::shell::emergency_restore();
+        settings_save_now();
+    });
     lyricsMode = settings().lyrics && settings().lyricsShown; // remembered island lyrics toggle (on by default)
     settings_subscribe([this] { apply_settings(); });
     timed(L"apply_settings", [&] { apply_settings(); });
