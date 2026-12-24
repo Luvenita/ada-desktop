@@ -114,8 +114,8 @@ Island::View Island::resolve_view() const {
     if (now < volumeUntil_) return View::Volume;
     if (now < batteryUntil_) return View::Battery;
     if (app.timer.active) return View::Timer;
-    auto mi = app.media.info();
-    if (mi.hasSession && (mi.playing || !mi.title.empty())) {
+    auto mi = app.media.flags();
+    if (mi.hasSession && (mi.playing || mi.hasTitle)) {
         if (app.lyricsMode && mi.playing && app.lyrics && app.lyrics->synced) return View::Lyrics;
         return View::Music;
     }
@@ -272,7 +272,9 @@ void Island::media_changed() {
     auto& app = App::get();
     auto mi = app.media.info();
     if (mi.artVersion != artVersion_) ensure_art();
-    set_view(resolve_view());
+    View v = resolve_view();
+    if (v != view_) set_view(v);
+    else if (!is_compact(v)) invalidate(); // title, position, play state
 }
 
 void Island::artwork_changed() {
@@ -318,14 +320,50 @@ void Island::expand(bool on) {
 }
 
 // ---------------------------------------------------------------------------------- frame
+constexpr float kEqStep = 0.033f; // equalizer at 30 fps
+
 int Island::ambient_interval_ms() const {
+    return view_ == View::TimerDone ? 50 : -1; // pulsing icon; everything else redraws when it changes
+}
+
+int Island::poll_interval_ms() const {
     auto& app = App::get();
-    auto mi = app.media.info();
-    if (view_ == View::Music || view_ == View::Lyrics || view_ == View::Player || view_ == View::LyricsFull)
-        return mi.playing ? 33 : 500; // equalizer at 30 fps, otherwise idle
-    if (view_ == View::Timer || view_ == View::Volume || view_ == View::Battery || view_ == View::TimerDone) return 100;
-    if (view_ == View::Shelf) return 200;
-    return -1;
+    const ULONGLONG now = GetTickCount64();
+    int wait = INT_MAX;
+    auto at = [&](ULONGLONG t) { wait = std::min(wait, t > now ? (int)std::min<ULONGLONG>(t - now, 60000) : 1); };
+    // Activities that end by themselves.
+    for (ULONGLONG until : {volumeUntil_, batteryUntil_, doneUntil_})
+        if (until > now) at(until);
+    // Hover open / leave close: the pointer may rest perfectly still and send no further messages.
+    const auto mf = app.media.flags();
+    if (hovering_ && !expanded_ && !shelfOpen_ && settings().islandHover && mf.hasSession &&
+        (view_ == View::Music || view_ == View::Lyrics || view_ == View::Idle || view_ == View::Timer))
+        at(hoverSince_ + 141);
+    if (expanded_ && !hovering_ && !scrubbing_) at(leaveSince_ + 381);
+    if (shelfOpen_ && !hovering_ && !dragOver_) at(leaveSince_ + 701);
+    if (view_ == View::Timer && !app.timer.paused) at(now + app.timer_remaining_ms() % 1000 + 2);
+    if (view_ == View::LyricsFull && mf.playing) at(now + 60);
+    if (eq_visible() && (mf.playing || eqMoving_))
+        wait = std::min(wait, std::max(1, (int)std::lround((kEqStep - eqAge_) * 1000.f)));
+    return wait == INT_MAX ? -1 : wait;
+}
+
+void Island::step_equalizer(float dt, bool playing) {
+    float p = playing ? App::get().audio.peak() : 0.f;
+    peak_ += (p - peak_) * std::min(1.f, dt * (p > peak_ ? 30.f : 8.f));
+    // Adaptive gain: quiet sources (low app volume) still drive the bars across their full range.
+    peakMax_ = std::max({peak_, peakMax_ * std::exp(-dt * 0.35f), 0.02f});
+    float level = std::clamp(peak_ / peakMax_, 0.f, 1.f);
+    float amp = playing ? 0.35f + 0.65f * level : 0.f;
+    eqPhase_ += dt;
+    static const float freq[5] = {7.3f, 9.1f, 5.7f, 8.3f, 6.1f};
+    eqMoving_ = false;
+    for (int i = 0; i < 5; ++i) {
+        float wave = 0.3f + 0.7f * std::fabs(std::sin(eqPhase_ * freq[i] + i * 1.3f));
+        float target = playing ? std::clamp(0.15f + amp * 0.85f * wave, 0.15f, 1.f) : 0.15f;
+        eq_[i] += (target - eq_[i]) * std::min(1.f, dt * 16.f);
+        if (std::fabs(target - eq_[i]) > 0.004f) eqMoving_ = true;
+    }
 }
 
 bool Island::tick(float dt) {
@@ -335,12 +373,8 @@ bool Island::tick(float dt) {
     // hover expand / collapse
     bool wantsHoverExpand = settings().islandHover && hovering_ && !expanded_ && !shelfOpen_ &&
                             (view_ == View::Music || view_ == View::Lyrics || view_ == View::Idle || view_ == View::Timer) &&
-                            app.media.info().hasSession;
+                            app.media.flags().hasSession;
     if (wantsHoverExpand && now - hoverSince_ > 140) expand(true);
-    // Keep the frame loop running while a hover/leave timer is pending: the pointer may rest
-    // perfectly still and generate no further mouse messages.
-    bool timerPending = (wantsHoverExpand && !expanded_) || (expanded_ && !hovering_ && !scrubbing_) ||
-                        (shelfOpen_ && !hovering_ && !dragOver_);
     if (expanded_ && !hovering_ && !scrubbing_ && now > leaveSince_ + 380) expand(false);
     if (shelfOpen_ && !hovering_ && !dragOver_ && now > leaveSince_ + 700) {
         shelfOpen_ = false;
@@ -362,26 +396,31 @@ bool Island::tick(float dt) {
         }
     }
 
-    // equalizer
-    auto mi = app.media.info();
-    float p = mi.playing ? app.audio.peak() : 0.f;
-    peak_ += (p - peak_) * std::min(1.f, dt * (p > peak_ ? 30.f : 8.f));
-    // Adaptive gain: quiet sources (low app volume) still drive the bars across their full range.
-    peakMax_ = std::max({peak_, peakMax_ * std::exp(-dt * 0.35f), 0.02f});
-    float level = std::clamp(peak_ / peakMax_, 0.f, 1.f);
-    float amp = mi.playing ? 0.35f + 0.65f * level : 0.f;
-    eqPhase_ += dt;
-    static const float freq[5] = {7.3f, 9.1f, 5.7f, 8.3f, 6.1f};
-    for (int i = 0; i < 5; ++i) {
-        float wave = 0.3f + 0.7f * std::fabs(std::sin(eqPhase_ * freq[i] + i * 1.3f));
-        float target = mi.playing ? std::clamp(0.15f + amp * 0.85f * wave, 0.15f, 1.f) : 0.15f;
-        eq_[i] += (target - eq_[i]) * std::min(1.f, dt * 16.f);
+    // countdown text
+    if (view_ == View::Timer) {
+        int key = (app.timer_remaining_ms() + 999) / 1000 * 2 + (app.timer.paused ? 1 : 0);
+        if (key != timerKey_) {
+            timerKey_ = key;
+            invalidate();
+        }
+    }
+
+    // equalizer: its own 30 fps rhythm, however often the loop runs for other reasons
+    const bool playing = app.media.flags().playing;
+    eqAge_ += dt;
+    if (!eq_visible()) {
+        eqAge_ = std::min(eqAge_, kEqStep);
+    } else if ((playing || eqMoving_) && eqAge_ >= kEqStep - 0.002f) {
+        step_equalizer(std::min(eqAge_, 0.1f), playing);
+        eqAge_ = 0;
+        if (!eqOverlay_) invalidate();
     }
 
     bool moving = W_.step(dt);
     moving |= H_.step(dt);
     moving |= R_.step(dt);
     moving |= content_.step(dt);
+    const bool reshaping = moving;
     moving |= lyricShift_.step(dt);
     moving |= accentT_.step(dt);
     moving |= hover_.step(dt);
@@ -392,9 +431,10 @@ bool Island::tick(float dt) {
             glassHeld_ = false;
         }
     }
-    if (ambient_interval_ms() > 0) invalidate();
     apply_hit_region();
-    return moving || timerPending;
+    set_eq_overlay(!reshaping && (view_ == View::Music || view_ == View::Lyrics));
+    if (eqOverlay_) update_eq_overlay();
+    return moving;
 }
 
 void Island::draw_shape(Canvas& c, D2D1_RECT_F r, float radius) {
@@ -457,9 +497,95 @@ void Island::draw_shape(Canvas& c, D2D1_RECT_F r, float radius) {
     }
 }
 
+// Equalizer geometry (DIPs, unscaled island).
+constexpr float kEqBar = 2.6f, kEqGap = 2.2f, kEqRight = 14.f, kEqHeight = 0.42f;
+
+bool Island::create_eq_overlay() {
+    if (eqBars_[0].visual) return true;
+    auto& dev = gfx::G().dcomp;
+    for (auto& b : eqBars_) {
+        if (FAILED(dev->CreateVisual(&b.visual)) || FAILED(dev->CreateRectangleClip(&b.clip)) ||
+            FAILED(visual_->AddVisual(b.visual.Get(), TRUE, nullptr))) {
+            b.visual.Reset();
+            return false;
+        }
+        b.visual->SetBorderMode(DCOMPOSITION_BORDER_MODE_SOFT); // smooth round ends
+        b.visual->SetClip(b.clip.Get());
+    }
+    return true;
+}
+
+void Island::set_eq_overlay(bool on) {
+    if (on == eqOverlay_ || (on && !create_eq_overlay())) return;
+    eqOverlay_ = on;
+    eqLook_ = {};
+    if (!on) {
+        eqFill_.Reset();
+        for (auto& b : eqBars_) b.visual->SetContent(nullptr);
+    }
+    invalidate(); // paint_eq() stops / takes over in the same commit
+}
+
+void Island::update_eq_overlay() {
+    D2D1_RECT_F r = shape_rect();
+    EqLook n;
+    n.unit = scale_factor() * scale_;
+    n.right = r.right * scale_ - kEqRight * n.unit;
+    n.mid = (r.top + r.bottom) / 2 * scale_;
+    n.height = rh(r) * kEqHeight * scale_;
+    n.color = accent();
+    for (int i = 0; i < 5; ++i) n.bars[i] = std::max(kEqBar * n.unit, n.height * eq_[i]);
+    if (n == eqLook_) return;
+
+    // One pixel of slack around the bar keeps the clip, not the bitmap edge, in charge of the outline.
+    const float bw = kEqBar * n.unit, half = std::ceil(n.height / 2) + 1.f;
+    if (!eqFill_ || n.height != eqLook_.height || n.unit != eqLook_.unit || memcmp(&n.color, &eqLook_.color, sizeof(n.color))) {
+        eqFill_.Reset();
+        POINT off{};
+        ComPtr<ID2D1DeviceContext> dc;
+        if (FAILED(gfx::G().dcomp->CreateSurface((UINT)std::ceil(bw) + 2, (UINT)(2 * half), DXGI_FORMAT_B8G8R8A8_UNORM,
+                                                 DXGI_ALPHA_MODE_PREMULTIPLIED, &eqFill_)) ||
+            FAILED(eqFill_->BeginDraw(nullptr, IID_PPV_ARGS(&dc), &off))) {
+            eqFill_.Reset();
+            return;
+        }
+        D2D1_RECT_F all = D2D1::RectF((float)off.x, (float)off.y, off.x + std::ceil(bw) + 2, off.y + 2 * half);
+        dc->SetDpi(96.f, 96.f);
+        dc->SetTransform(D2D1::Matrix3x2F::Identity());
+        dc->PushAxisAlignedClip(all, D2D1_ANTIALIAS_MODE_ALIASED);
+        dc->Clear(n.color);
+        dc->PopAxisAlignedClip();
+        if (FAILED(eqFill_->EndDraw())) return;
+        for (auto& b : eqBars_) b.visual->SetContent(eqFill_.Get());
+    }
+    eqLook_ = n;
+    float x = n.right - (5 * kEqBar + 4 * kEqGap) * n.unit;
+    for (int i = 0; i < 5; ++i) {
+        auto& b = eqBars_[i];
+        b.visual->SetOffsetX(x - 1.f);
+        b.visual->SetOffsetY(n.mid - half);
+        b.clip->SetLeft(1.f);
+        b.clip->SetRight(1.f + bw);
+        b.clip->SetTop(half - n.bars[i] / 2);
+        b.clip->SetBottom(half + n.bars[i] / 2);
+        const float rad = bw / 2;
+        b.clip->SetTopLeftRadiusX(rad);
+        b.clip->SetTopLeftRadiusY(rad);
+        b.clip->SetTopRightRadiusX(rad);
+        b.clip->SetTopRightRadiusY(rad);
+        b.clip->SetBottomLeftRadiusX(rad);
+        b.clip->SetBottomLeftRadiusY(rad);
+        b.clip->SetBottomRightRadiusX(rad);
+        b.clip->SetBottomRightRadiusY(rad);
+        x += (kEqBar + kEqGap) * n.unit;
+    }
+    request_commit();
+}
+
 void Island::paint_eq(Canvas& c, D2D1_POINT_2F rc, float height, float a) {
+    if (eqOverlay_ && !snapshot_) return;
     D2D1_COLOR_F col = with_alpha(accent(), a);
-    float bw = 2.6f, gap = 2.2f;
+    float bw = kEqBar, gap = kEqGap;
     float total = 5 * bw + 4 * gap;
     float x = rc.x - total;
     for (int i = 0; i < 5; ++i) {
@@ -486,11 +612,11 @@ void Island::paint_compact(Canvas& c, D2D1_RECT_F r, View v, float a) {
     case View::Idle: break;
     case View::Music:
         art(r.left + 8);
-        paint_eq(c, D2D1::Point2F(r.right - 14, cy), h * 0.42f, a);
+        paint_eq(c, D2D1::Point2F(r.right - kEqRight, cy), h * kEqHeight, a);
         break;
     case View::Lyrics: {
         art(r.left + 8);
-        paint_eq(c, D2D1::Point2F(r.right - 14, cy), h * 0.42f, a);
+        paint_eq(c, D2D1::Point2F(r.right - kEqRight, cy), h * kEqHeight, a);
         float shift = lyricShift_.value();
         c.push_clip(D2D1::RectF(r.left + 14 + artS, r.top, r.right - 36, r.bottom));
         c.text(current_lyric(), D2D1::RectF(r.left + 14 + artS, r.top + shift * 10, r.right - 36, r.bottom + shift * 10),

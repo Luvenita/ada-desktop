@@ -76,6 +76,7 @@ bool App::init() {
     if (dock_->init()) {
         apps.on_changed = [this] {
             dock_->apps_changed();
+            bar_->windows_changed();
             if (popover_ && popover_->is_open() && popover_->kind() == Panel::Menu) popover_->content_changed();
         };
         timed(L"apps", [&] { apps.init(dock_->hwnd()); });
@@ -405,11 +406,37 @@ void App::quit(int code) {
 
 void App::restart() { quit(sys::shell::kRestartExitCode); }
 
+namespace {
+
+double now_ms() {
+    static const double toMs = [] {
+        LARGE_INTEGER f;
+        QueryPerformanceFrequency(&f);
+        return 1000.0 / (double)f.QuadPart;
+    }();
+    LARGE_INTEGER t;
+    QueryPerformanceCounter(&t);
+    return (double)t.QuadPart * toMs;
+}
+
+// Waits for the compositor's next frame; this is what keeps motion smooth and caps drawing at the
+// refresh rate. DwmFlush can return at once in odd states (display switching off): never spin then.
+void pace_frame() {
+    static int fast = 0;
+    double t0 = now_ms();
+    HRESULT hr = DwmFlush();
+    fast = now_ms() - t0 < 1.0 ? fast + 1 : 0;
+    if (FAILED(hr) || fast >= 3) Sleep(8);
+}
+
+} // namespace
+
 int App::loop() {
-    LARGE_INTEGER freq, last, now;
-    QueryPerformanceFrequency(&freq);
-    QueryPerformanceCounter(&last);
-    std::map<Surface*, ULONGLONG> lastAmbient;
+    // Short waits (30 fps equalizer, edge detection) need better than the 15.6 ms default granularity,
+    // without raising the timer resolution of the whole system.
+    HANDLE fine = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+    std::map<Surface*, double> nextRedraw;
+    double last = now_ms();
     MSG msg;
     while (running_) {
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
@@ -422,8 +449,8 @@ int App::loop() {
         }
         if (!running_) break;
 
-        QueryPerformanceCounter(&now);
-        float dt = (float)((now.QuadPart - last.QuadPart) / (double)freq.QuadPart);
+        const double now = now_ms();
+        float dt = (float)((now - last) / 1000.0);
         last = now;
         ULONGLONG tick = GetTickCount64();
 
@@ -443,36 +470,44 @@ int App::loop() {
             if (cc_->is_open()) cc_->refresh();
         }
 
-        bool animating = false;
-        int ambient = INT_MAX;
-        auto surfaces = all_surfaces();
-        for (Surface* s : surfaces) {
-            if (!s->shown() && !s->tick_when_hidden()) continue;
-            if (s->tick(dt)) {
-                animating = true;
-                s->invalidate();
-            }
-            int a = s->ambient_interval_ms();
-            if (a > 0) {
-                ULONGLONG& la = lastAmbient[s];
-                if (tick - la >= (ULONGLONG)a) {
-                    la = tick;
+        bool animating = false, drew = false;
+        double wakeAt = 1e300; // when tick() has to run again even if nothing happens
+        if (power.display_on()) {
+            auto surfaces = all_surfaces();
+            for (Surface* s : surfaces) {
+                if (!s->shown() && !s->tick_when_hidden()) continue;
+                if (s->tick(dt)) {
+                    animating = true;
                     s->invalidate();
                 }
-                ambient = std::min<int>(ambient, (int)std::max<LONGLONG>(1, (LONGLONG)a - (LONGLONG)(tick - la)));
+                if (int a = s->ambient_interval_ms(); a > 0) {
+                    double& due = nextRedraw[s];
+                    if (now >= due) {
+                        due = std::max(due + a, now + a * 0.5); // keep the rhythm, never queue up frames
+                        s->invalidate();
+                    }
+                    wakeAt = std::min(wakeAt, due);
+                }
+                if (int p = s->poll_interval_ms(); p > 0) wakeAt = std::min(wakeAt, now + p);
             }
+            auto& bd = gfx::Backdrop::get();
+            if (bd.active()) {
+                if (bd.poll())
+                    for (Surface* s : surfaces)
+                        if (s->shown() && s->uses_backdrop()) s->invalidate();
+                wakeAt = std::min(wakeAt, now + 33);
+            }
+            for (Surface* s : surfaces) drew |= s->render();
+            perf_.frames += drew;
+            if (take_commit_request()) {
+                gfx::G().dcomp->Commit();
+                ++perf_.commits;
+            }
+            // Also after input-driven redraws: a 1000 Hz mouse must not make us draw 1000 times a second.
+            if (drew || animating) pace_frame();
         }
-        auto& bd = gfx::Backdrop::get();
-        if (bd.active()) {
-            if (bd.poll())
-                for (Surface* s : surfaces)
-                    if (s->shown()) s->invalidate();
-            ambient = std::min(ambient, 33);
-        }
-        if (timer.active && !timer.paused) ambient = std::min(ambient, 250);
-
-        for (Surface* s : surfaces) s->render();
-        if (take_commit_request()) gfx::G().dcomp->Commit();
+        ++perf_.loops;
+        if (timer.active && !timer.paused) wakeAt = std::min(wakeAt, now + 250);
 
         if (gfx::G().deviceLost) {
             ADA_LOG(L"restarting after device loss");
@@ -480,14 +515,23 @@ int App::loop() {
             break;
         }
 
-        if (animating) {
-            // Pace to the compositor; this is what keeps motion perfectly smooth.
-            DwmFlush();
+        // Painting may set new animation targets (hover highlights): tick once more before sleeping.
+        if (animating || drew) continue;
+        if (wakeAt >= 1e300) {
+            MsgWaitForMultipleObjectsEx(0, nullptr, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
             continue;
         }
-        DWORD timeout = ambient == INT_MAX ? INFINITE : (DWORD)ambient;
-        MsgWaitForMultipleObjectsEx(0, nullptr, timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        double wait = std::max(0.5, wakeAt - now_ms());
+        if (fine && wait < 60.0) {
+            LARGE_INTEGER due;
+            due.QuadPart = -(LONGLONG)(wait * 10000.0); // relative, 100 ns units
+            SetWaitableTimer(fine, &due, 0, nullptr, nullptr, FALSE);
+            MsgWaitForMultipleObjectsEx(1, &fine, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        } else {
+            MsgWaitForMultipleObjectsEx(0, nullptr, (DWORD)std::ceil(wait), QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        }
     }
+    if (fine) CloseHandle(fine);
     return exitCode_;
 }
 

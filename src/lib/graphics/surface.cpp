@@ -201,16 +201,16 @@ void Surface::set_capture_excluded(bool on) {
     SetWindowDisplayAffinity(hwnd_, on ? 0x00000011 : WDA_NONE);
 }
 
-void Surface::render() {
-    if (!dirty_ || !shown_ || !hwnd_) return;
+bool Surface::render() {
+    if (!dirty_ || !shown_ || !hwnd_) return false;
     ensure_surface();
-    if (!surface_) return;
+    if (!surface_) return false;
     POINT off{};
     ComPtr<ID2D1DeviceContext> dc;
     HRESULT hr = surface_->BeginDraw(nullptr, IID_PPV_ARGS(&dc), &off);
     if (FAILED(hr)) {
         gfx::check_device(hr);
-        return;
+        return false;
     }
     dc->SetDpi(96.f, 96.f);
     dc->SetTransform(D2D1::Matrix3x2F::Identity());
@@ -229,6 +229,7 @@ void Surface::render() {
     if (FAILED(hr)) gfx::check_device(hr);
     dirty_ = false;
     request_commit();
+    return true;
 }
 
 void Surface::paint_into(ID2D1DeviceContext* dc, D2D1_POINT_2F off, D2D1_SIZE_U) {
@@ -237,7 +238,9 @@ void Surface::paint_into(ID2D1DeviceContext* dc, D2D1_POINT_2F off, D2D1_SIZE_U)
     dc->PushAxisAlignedClip(clip, D2D1_ANTIALIAS_MODE_ALIASED);
     {
         Canvas c(dc, scale_, off, D2D1::SizeU((UINT)width_px(), (UINT)height_px()), POINT{rect_.left, rect_.top});
+        snapshot_ = true;
         paint(c);
+        snapshot_ = false;
         c.glass_flush();
     }
     dc->SetTransform(D2D1::Matrix3x2F::Identity());

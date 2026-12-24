@@ -11,7 +11,10 @@ public:
     void layout();               // position on the primary monitor + appbar
     void paint(Canvas& c) override;
     bool tick(float dt) override;
-    int ambient_interval_ms() const override;
+    int poll_interval_ms() const override;
+    // A window was opened, closed, activated, minimised or renamed: look again soon. Not at once every
+    // time, some apps animate their title.
+    void windows_changed() { nextScan_ = nextPoll_ = std::min(nextPoll_, lastScan_ + 60); }
     bool tick_when_hidden() const override { return true; }
     void on_mouse_move(float x, float y) override;
     void on_mouse_leave() override;
@@ -44,7 +47,10 @@ private:
     ULONGLONG wantSince_ = 0;
     ULONGLONG edgeSince_ = 0;
     ULONGLONG leaveSince_ = 0;
-    ULONGLONG nextPoll_ = 0;
+    ULONGLONG nextPoll_ = 0;    // pointer / state check
+    ULONGLONG nextScan_ = 0;    // window walk (the expensive part)
+    ULONGLONG lastScan_ = 0;
+    bool fgCovers_ = false, anyCovers_ = false;
     Spring slide_{0.f, springs::smooth}; // 0 visible, 1 slid away
     HitList hits_;
     AnimMap hover_;

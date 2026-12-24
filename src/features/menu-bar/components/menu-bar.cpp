@@ -38,6 +38,7 @@ void MenuBar::set_reserved(bool on) {
 
 void MenuBar::set_suppressed(bool s) {
     suppressed_ = s;
+    nextScan_ = nextPoll_ = nextClockCheck_ = 0;
     if (s) hide();
     else if (!autoHidden_ || revealed_) show(false);
 }
@@ -73,7 +74,7 @@ void MenuBar::scan_windows(bool& fgCovers, bool& anyCovers) const {
     if (fg) GetWindowThreadProcessId(fg, &fgPid);
     if (fg && fgPid == self) fgCovers = autoHidden_; // our own panels keep the current state
     else if (fg) fgCovers = app_window_on_top_strip(fg, strip);
-    // Topmost-to-bottom walk; cheap (a few dozen windows) and only every 200 ms.
+    // Topmost-to-bottom walk over a few dozen windows, see kScanMs.
     for (HWND h = GetTopWindow(nullptr); h && !anyCovers; h = GetWindow(h, GW_HWNDNEXT)) {
         DWORD pid = 0;
         GetWindowThreadProcessId(h, &pid);
@@ -120,16 +121,24 @@ void MenuBar::apply_region() {
     SetWindowRgn(hwnd_, rgn, FALSE);
 }
 
+// Window opening, closing and activation call windows_changed(), so the walk itself only has to notice
+// windows being dragged or resized.
+constexpr int kScanMs = 180;
+constexpr int kEdgePollMs = 50; // hidden bar: watch for the pointer at the top edge
+
 void MenuBar::update_smart(ULONGLONG now) {
     if (now < nextPoll_) return;
     auto& app = App::get();
     bool smart = settings().menuBar == MenuBarMode::Smart;
-    nextPoll_ = now + (autoHidden_ ? 40 : 150);
     set_reserved(!smart);
 
     // 1) Debounced: does the foreground window reach under the bar?
-    bool fgCovers = false, anyCovers = false;
-    scan_windows(fgCovers, anyCovers);
+    if (now >= nextScan_ || !smart) {
+        scan_windows(fgCovers_, anyCovers_);
+        nextScan_ = now + kScanMs;
+        lastScan_ = now;
+    }
+    const bool fgCovers = fgCovers_, anyCovers = anyCovers_;
     if (anyCovers != overWindow_) {
         overWindow_ = anyCovers;
         solid_.set(anyCovers ? 1.f : 0.f);
@@ -140,7 +149,9 @@ void MenuBar::update_smart(ULONGLONG now) {
         wantHidden_ = want;
         wantSince_ = now;
     }
-    if (want != autoHidden_ && now - wantSince_ >= (want ? 60u : 140u)) {
+    const bool settling = want != autoHidden_;
+    nextPoll_ = now + (autoHidden_ || settling ? kEdgePollMs : kScanMs);
+    if (settling && now - wantSince_ >= (want ? 60u : 140u)) {
         autoHidden_ = want;
         revealed_ = false;
         if (want) {
@@ -203,22 +214,24 @@ Panel MenuBar::panel_for(int item) const {
     }
 }
 
-int MenuBar::ambient_interval_ms() const {
-    SYSTEMTIME st;
-    GetLocalTime(&st);
-    int clock = std::max(50, (60 - st.wSecond) * 1000 - st.wMilliseconds + 20);
-    if (settings().menuBar == MenuBarMode::Smart) return std::min(clock, autoHidden_ ? 40 : 200);
-    return clock;
+int MenuBar::poll_interval_ms() const {
+    if (suppressed_) return -1; // a fullscreen app is in front: nothing to watch until it leaves
+    ULONGLONG now = GetTickCount64();
+    ULONGLONG due = nextClockCheck_;
+    // "Always" keeps checking too: windows under the bar change its background.
+    due = std::min(due, nextPoll_);
+    return due > now ? (int)(due - now) : 1;
 }
 
 bool MenuBar::tick(float dt) {
+    if (suppressed_) return false;
     ULONGLONG now = GetTickCount64();
     if (now >= nextClockCheck_) {
         SYSTEMTIME st;
         GetLocalTime(&st);
         std::wstring c = format_clock(st, settings().clock24h, true);
         if (c != lastClock_) invalidate();
-        nextClockCheck_ = now + std::max(200, (60 - st.wSecond) * 1000 - st.wMilliseconds);
+        nextClockCheck_ = now + std::max(200, (60 - st.wSecond) * 1000 - st.wMilliseconds + 20);
     }
     update_smart(now);
     bool moving = slide_.step(dt);
@@ -421,7 +434,11 @@ LRESULT MenuBar::on_message(UINT msg, WPARAM wp, LPARAM lp, bool& handled) {
     if (msg == WM_DISPLAYCHANGE || msg == WM_DPICHANGED) {
         ui_post([] { App::get().on_display_change(); });
     }
-    if (msg == WM_SETTINGCHANGE && wp == SPI_SETDESKWALLPAPER) gfx::Backdrop::get().wallpaper_changed();
+    if (msg == WM_SETTINGCHANGE && wp == SPI_SETDESKWALLPAPER) {
+        gfx::Backdrop::get().wallpaper_changed();
+        for (Surface* s : all_surfaces()) s->invalidate(); // the dock's glass shows it
+    }
+    if (msg == WM_TIMECHANGE) nextClockCheck_ = 0;
     return 0;
 }
 

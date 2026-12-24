@@ -77,7 +77,7 @@ bool Dock::init() {
 
 void Dock::settings_changed() {
     layout();
-    nextPoll_ = 0;
+    nextPoll_ = nextScan_ = 0;
     invalidate();
 }
 
@@ -87,12 +87,24 @@ void Dock::set_suppressed(bool s) {
         preview_->close();
         hide();
     }
-    nextPoll_ = 0;
+    nextPoll_ = nextScan_ = 0;
 }
 
 void Dock::apps_changed() {
-    rebuild_items();
+    // Windows opened, closed or moved to the front: re-check the overlap soon (some apps animate their title).
+    nextScan_ = nextPoll_ = std::min(nextPoll_, lastScan_ + 60);
     if (preview_->is_open()) preview_->refresh();
+    // Most changes are window titles (a browser tab, a player): the dock does not show those.
+    std::wstring key = T(S::StartMenu);
+    for (auto& e : App::get().apps.apps()) {
+        key += L"\x1e" + e.id + L"\x1f" + e.name + L"\x1f" + std::to_wstring(e.badge) + L"\x1f" + std::to_wstring(e.iconVersion);
+        key += e.windows.empty() ? L'0' : L'1';
+        key += e.pinned ? L'p' : L'-';
+        key += e.attention ? L'!' : L'-';
+    }
+    if (key == itemsKey_) return;
+    itemsKey_ = std::move(key);
+    rebuild_items();
     invalidate();
 }
 
@@ -385,8 +397,15 @@ void Dock::update_visibility(ULONGLONG now) {
     RECT br{(LONG)b.left, (LONG)b.top - 4, (LONG)b.right, (LONG)m.bottom};
 
     bool want = true;
-    if (mode == DockMode::Smart) want = !any_window_overlaps(br);
-    else if (mode == DockMode::AutoHide) want = false;
+    if (mode == DockMode::Smart) {
+        // Asking DWM for every window's bounds is the costly part: the pointer check below runs more often.
+        if (now >= nextScan_) {
+            covered_ = any_window_overlaps(br);
+            nextScan_ = now + 180;
+            lastScan_ = now;
+        }
+        want = !covered_;
+    } else if (mode == DockMode::AutoHide) want = false;
 
     // Reveal: pointer resting on the bottom edge under the dock.
     POINT p;
@@ -424,9 +443,12 @@ void Dock::update_visibility(ULONGLONG now) {
     }
 }
 
-int Dock::ambient_interval_ms() const {
-    if (settings().dock == DockMode::Off) return 1000;
-    return show_.target() < 0.5f ? 60 : 160;
+int Dock::poll_interval_ms() const {
+    if (settings().dock == DockMode::Off || suppressed_ || items_.empty()) return -1; // events wake us
+    ULONGLONG now = GetTickCount64();
+    ULONGLONG due = nextPoll_;
+    if (hot_ >= 0 && hotSince_ + 421 > now) due = std::min(due, hotSince_ + 421); // hover preview
+    return due > now ? (int)(due - now) : 1;
 }
 
 bool Dock::tick(float dt) {

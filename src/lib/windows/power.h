@@ -23,6 +23,8 @@ public:
         if (demo_on()) return BatteryState{true, 82, false, false, 4 * 3600 + 25 * 60, false}; // sample (config/demo.h)
         return state_;
     }
+    // False while the screen is switched off (idle, lid closed): nothing needs to be drawn then.
+    bool display_on() const { return displayOn_; }
     std::function<void(const BatteryState& before, const BatteryState& now)> on_changed; // UI thread
 
     static void sleep();
@@ -35,7 +37,8 @@ private:
     void refresh();
     static ULONG CALLBACK callback(PVOID ctx, ULONG type, PVOID setting);
     BatteryState state_;
-    HPOWERNOTIFY h_[3]{};
+    HPOWERNOTIFY h_[4]{};
+    std::atomic<bool> displayOn_{true};
     std::atomic<bool> pending_{false};
 };
 

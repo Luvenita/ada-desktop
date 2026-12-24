@@ -31,6 +31,8 @@ public:
     void paint(Canvas& c) override;
     bool tick(float dt) override;
     int ambient_interval_ms() const override;
+    int poll_interval_ms() const override;
+    bool uses_backdrop() const override { return glassHeld_; }
     void on_mouse_move(float x, float y) override;
     void on_mouse_leave() override;
     void on_mouse_down(float x, float y, int button) override;
@@ -78,6 +80,31 @@ private:
     float peak_ = 0;
     float peakMax_ = 0.02f;
     float eqPhase_ = 0;
+    float eqAge_ = 0;            // seconds since the last equalizer step
+    bool eqMoving_ = false;      // bars have not reached their resting height yet
+    bool eq_visible() const { return view_ == View::Music || view_ == View::Lyrics || view_ == View::Player; }
+    void step_equalizer(float dt, bool playing);
+    // In the resting compact island the bars are composition visuals (a plain colour with a moving round
+    // clip): animating them costs one commit per step and no drawing at all. While the island changes
+    // shape, and in the expanded player, paint_eq() draws them instead.
+    struct EqBar {
+        ComPtr<IDCompositionVisual2> visual;
+        ComPtr<IDCompositionRectangleClip> clip;
+    };
+    struct EqLook {
+        float right = 0, mid = 0, height = 0, unit = 0; // px
+        float bars[5]{};
+        D2D1_COLOR_F color{};
+        bool operator==(const EqLook& o) const { return !memcmp(this, &o, sizeof(*this)); }
+    };
+    EqBar eqBars_[5];
+    ComPtr<IDCompositionSurface> eqFill_;
+    EqLook eqLook_;
+    bool eqOverlay_ = false;
+    bool create_eq_overlay();
+    void set_eq_overlay(bool on);
+    void update_eq_overlay();
+    int timerKey_ = -1;          // countdown text currently shown
     D2D1_COLOR_F accent_ = white();
     Spring accentT_{1.f, springs::gentle};
     D2D1_COLOR_F accentFrom_ = white(), accentTo_ = white();

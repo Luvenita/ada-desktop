@@ -45,6 +45,8 @@ UINT get_autohide_state() {
     return (UINT)SHAppBarMessage(ABM_GETSTATE, &abd);
 }
 void set_autohide_state(UINT st) {
+    // Every ABM_SETSTATE makes Explorer re-lay out the taskbar and notify all app bars: only when needed.
+    if (get_autohide_state() == st) return;
     APPBARDATA abd{sizeof(abd)};
     abd.hWnd = FindWindowW(L"Shell_TrayWnd", nullptr);
     abd.lParam = st;
@@ -156,7 +158,7 @@ void apply_taskbar_mode(TaskbarMode mode) {
         restore_taskbar();
         break;
     case TaskbarMode::AutoHide:
-        for (HWND h : bars) ShowWindow(h, SW_SHOW);
+        for (HWND h : bars) if (!IsWindowVisible(h)) ShowWindow(h, SW_SHOW);
         set_autohide_state(ABS_AUTOHIDE | (saved >= 0 ? ((UINT)saved & ABS_ALWAYSONTOP) : 0));
         break;
     case TaskbarMode::Hidden:
@@ -196,7 +198,7 @@ void stop_taskbar_guard() {
 void restore_taskbar() {
     g_taskbarMode = (int)TaskbarMode::Visible;
     int saved = read_saved_state();
-    for (HWND h : taskbar_windows()) ShowWindow(h, SW_SHOW);
+    for (HWND h : taskbar_windows()) if (!IsWindowVisible(h)) ShowWindow(h, SW_SHOW);
     if (saved >= 0) {
         set_autohide_state((UINT)saved);
         DeleteFileW(state_file().c_str());

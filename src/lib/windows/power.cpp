@@ -7,8 +7,18 @@
 
 namespace ada::sys {
 
-ULONG CALLBACK Power::callback(PVOID ctx, ULONG, PVOID) {
+ULONG CALLBACK Power::callback(PVOID ctx, ULONG type, PVOID setting) {
     auto* self = static_cast<Power*>(ctx);
+    if (type == PBT_POWERSETTINGCHANGE && setting) {
+        auto* p = static_cast<POWERBROADCAST_SETTING*>(setting);
+        if (IsEqualGUID(p->PowerSetting, GUID_SESSION_DISPLAY_STATUS)) {
+            if (p->DataLength >= sizeof(DWORD)) {
+                self->displayOn_ = *reinterpret_cast<const DWORD*>(p->Data) != 0 /*PowerMonitorOff*/;
+                ui_post([] {}); // wakes the frame loop
+            }
+            return 0;
+        }
+    }
     if (!self->pending_.exchange(true)) {
         ui_post([self] {
             self->pending_ = false;
@@ -25,8 +35,9 @@ bool Power::init() {
     static DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS params;
     params.Callback = &Power::callback;
     params.Context = this;
-    const GUID* guids[] = {&GUID_BATTERY_PERCENTAGE_REMAINING, &GUID_ACDC_POWER_SOURCE, &GUID_POWER_SAVING_STATUS};
-    for (int i = 0; i < 3; ++i) {
+    const GUID* guids[] = {&GUID_BATTERY_PERCENTAGE_REMAINING, &GUID_ACDC_POWER_SOURCE, &GUID_POWER_SAVING_STATUS,
+                           &GUID_SESSION_DISPLAY_STATUS};
+    for (int i = 0; i < (int)std::size(guids); ++i) {
         HPOWERNOTIFY h = nullptr;
         if (PowerSettingRegisterNotification(guids[i], DEVICE_NOTIFY_CALLBACK, (HANDLE)&params, (PHPOWERNOTIFY)&h) ==
             ERROR_SUCCESS)

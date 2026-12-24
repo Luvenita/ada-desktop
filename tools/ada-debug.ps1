@@ -7,7 +7,8 @@
 #   65 pin dock (Arg 1/0), 66 toggle launcher, 67 launcher query (Arg 0..5), 68 all apps, 69 pin launcher,
 #   70 focus timer, 71 focus start/pause, 72 pin focus timer, 73 focus skip, 74 focus length (Arg 100 +/- min),
 #   75 preview alarm sound (Arg index), 76 settings page (Arg page, scrolled to the end),
-#   77 demo mode for screenshots (Arg 1/0, run tools/make-demo-assets.ps1 first)
+#   77 demo mode for screenshots (Arg 1/0, run tools/make-demo-assets.ps1 first),
+#   78 island visible to screen grabs (Arg 1/0), 80 log frame loop activity since the previous call
 param([Parameter(Mandatory)][int]$Cmd, [int]$Arg = 0)
 Add-Type -Namespace AdaDbg -Name Native -MemberDefinition @'
 [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern System.IntPtr FindWindowW(string c, string n);

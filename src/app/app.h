@@ -117,6 +117,7 @@ private:
     void shutdown();
     int loop();
     void on_media_changed();
+    struct { unsigned loops = 0, frames = 0, commits = 0; } perf_; // counters for the developer command 80
     void fetch_lyrics_if_needed();
     void apply_settings();
     void update_monitor();

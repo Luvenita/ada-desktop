@@ -20,6 +20,11 @@ struct MediaInfo {
     unsigned artVersion = 0; // increments when the artwork changes
 };
 
+// The few facts the frame loop needs all the time, without copying strings.
+struct MediaFlags {
+    bool hasSession = false, playing = false, hasTitle = false;
+};
+
 class Media {
 public:
     Media();
@@ -28,6 +33,7 @@ public:
     void shutdown();
 
     MediaInfo info() const;
+    MediaFlags flags() const;
     int live_position_ms() const;                  // extrapolated while playing
     Microsoft::WRL::ComPtr<IWICBitmapSource> artwork() const; // may be null
     uint32_t accent() const;                       // 0xRRGGBB vivid colour from artwork (0 if none)

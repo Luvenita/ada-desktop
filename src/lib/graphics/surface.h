@@ -47,9 +47,13 @@ public:
 
     // Frame hooks driven by the App loop.
     virtual bool tick(float dt) { (void)dt; return false; } // return true while animating
-    virtual int ambient_interval_ms() const { return -1; }  // >0: wants periodic redraw (e.g. equalizer)
+    virtual int ambient_interval_ms() const { return -1; }  // >0: wants periodic *redraw* (e.g. countdown)
+    // >0: wants tick() again within that many ms, without a redraw. Surfaces that only watch something
+    // (pointer at the screen edge, window positions, a deadline) use this and invalidate() on a change.
+    virtual int poll_interval_ms() const { return -1; }
     virtual bool tick_when_hidden() const { return false; } // auto-hiding surfaces decide when to come back
-    void render();                                          // draws if dirty
+    virtual bool uses_backdrop() const { return glassHeld_; } // redraw when the live backdrop changes
+    bool render();                                          // draws if dirty; true when it did
     // Developer snapshot: paints into an arbitrary target (offset = position inside it, px).
     void paint_into(ID2D1DeviceContext* dc, D2D1_POINT_2F offsetPx, D2D1_SIZE_U targetSize);
 
@@ -86,6 +90,7 @@ protected:
     float scale_ = 1.f;
     bool shown_ = false;
     bool dirty_ = true;
+    bool snapshot_ = false;    // paint() runs for a developer snapshot: everything has to be painted
     bool mouseInside_ = false;
     bool tracking_ = false;
     D2D1_POINT_2F mouse_{-1, -1};

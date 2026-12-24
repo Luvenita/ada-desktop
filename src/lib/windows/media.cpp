@@ -31,6 +31,7 @@ struct Media::Impl : std::enable_shared_from_this<Media::Impl> {
 
     std::atomic<bool> alive{true};
     std::atomic<bool> refreshQueued{false};
+    std::atomic<bool> propsStale{true}; // title / artist may have changed: read them again
     std::atomic<bool> notifyQueued{false};
     Media* owner = nullptr; // only touched on UI thread
 
@@ -43,7 +44,8 @@ struct Media::Impl : std::enable_shared_from_this<Media::Impl> {
         });
     }
 
-    void queue_refresh() {
+    void queue_refresh(bool props) {
+        if (props) propsStale = true;
         if (refreshQueued.exchange(true)) return;
         auto self = shared_from_this();
         bg_run([self] {
@@ -60,15 +62,17 @@ struct Media::Impl : std::enable_shared_from_this<Media::Impl> {
         if (session) {
             std::weak_ptr<Impl> w = weak_from_this();
             revProps = session.MediaPropertiesChanged(winrt::auto_revoke, [w](auto&&, auto&&) {
-                if (auto s = w.lock()) s->queue_refresh();
+                if (auto s = w.lock()) s->queue_refresh(true);
             });
             revPlayback = session.PlaybackInfoChanged(winrt::auto_revoke, [w](auto&&, auto&&) {
-                if (auto s = w.lock()) s->queue_refresh();
+                if (auto s = w.lock()) s->queue_refresh(true);
             });
+            // Players send this every few seconds just to report the position.
             revTimeline = session.TimelinePropertiesChanged(winrt::auto_revoke, [w](auto&&, auto&&) {
-                if (auto s = w.lock()) s->queue_refresh();
+                if (auto s = w.lock()) s->queue_refresh(false);
             });
         }
+        propsStale = true;
         refresh();
     }
 
@@ -112,6 +116,22 @@ struct Media::Impl : std::enable_shared_from_this<Media::Impl> {
             if (ni.durationMs > 0) posMs = std::clamp(posMs, 0, ni.durationMs);
             ni.positionMs = std::max(0, posMs);
             ni.stampTick = GetTickCount64();
+
+            // Position only: keep the texts and the picture. For a while after a track change (longer
+            // when no picture arrived yet) everything is read again, see `reload` below.
+            if (!propsStale.exchange(false)) {
+                std::lock_guard lk(mx);
+                const ULONGLONG age = GetTickCount64() - artKeyStamp;
+                if (info.hasSession && info.app == ni.app && age >= (art ? 6000u : 30000u)) {
+                    ni.title = info.title;
+                    ni.artist = info.artist;
+                    ni.album = info.album;
+                    ni.artVersion = info.artVersion;
+                    info = ni;
+                    notify();
+                    return;
+                }
+            }
 
             auto props = s.TryGetMediaPropertiesAsync().get();
             if (props) {
@@ -262,6 +282,12 @@ MediaInfo Media::info() const {
         return i;
     }
     return d->info;
+}
+
+MediaFlags Media::flags() const {
+    if (demo_on()) return {true, true, true};
+    std::lock_guard lk(d->mx);
+    return {d->info.hasSession, d->info.playing, !d->info.title.empty()};
 }
 
 int Media::live_position_ms() const {

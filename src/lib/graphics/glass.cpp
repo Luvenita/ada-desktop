@@ -523,12 +523,20 @@ struct Backdrop::Impl {
     }
 
     // Desktop areas covered only by our capture-excluded windows: there the capture is black.
+    HoleCB holes{};
+    ULONGLONG holesAt = 0; // 0 = recompute (our own windows changed)
     void update_holes() {
-        HoleCB cb{};
-        if (full && full != wall) {
-            build_wallpaper();
-            if (wallSrv) cb.info[0] = (float)compute_holes(cb.holes, kMaxHoles, monitor);
+        // Walking all windows is too costly for every video frame behind the glass.
+        const ULONGLONG now = GetTickCount64();
+        if (!holesAt || now - holesAt >= 120) {
+            holes = HoleCB{};
+            if (full && full != wall) {
+                build_wallpaper();
+                if (wallSrv) holes.info[0] = (float)compute_holes(holes.holes, kMaxHoles, monitor);
+            }
+            holesAt = now;
         }
+        const HoleCB& cb = holes;
         D3D11_MAPPED_SUBRESOURCE m;
         if (SUCCEEDED(G().ctx->Map(cbHoles.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {
             memcpy(m.pData, &cb, sizeof(cb));
@@ -682,6 +690,7 @@ Backdrop::Impl& Backdrop::impl() {
 void Backdrop::acquire() {
     auto& i = impl();
     i.users++;
+    i.holesAt = 0;
     i.pendingBlur = true; // the set of our windows changed: recompute the desktop holes
 }
 void Backdrop::release() {
@@ -735,6 +744,7 @@ void Backdrop::wallpaper_changed() {
         d->wallSrv.Reset();
         d->wallTried = false;
         d->wallBlurred = false;
+        d->holesAt = 0;
         d->pendingBlur = true;
     }
 }

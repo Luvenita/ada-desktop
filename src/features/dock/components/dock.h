@@ -23,7 +23,7 @@ public:
 
     void paint(Canvas& c) override;
     bool tick(float dt) override;
-    int ambient_interval_ms() const override;
+    int poll_interval_ms() const override;
     bool tick_when_hidden() const override { return true; }
     void on_mouse_move(float x, float y) override;
     void on_mouse_leave() override;
@@ -98,6 +98,10 @@ private:
     bool appbar_ = false;
     UINT appbarMsg_ = 0;
     ULONGLONG nextPoll_ = 0, edgeSince_ = 0, leaveSince_ = 0;
+    std::wstring itemsKey_;     // everything the dock shows about the apps, see apps_changed()
+    ULONGLONG nextScan_ = 0;    // next look at the window positions (smart hiding)
+    ULONGLONG lastScan_ = 0;
+    bool covered_ = false;      // an app window reaches into the dock area
     bool revealed_ = false;
     float barW_ = 0;    // current dock background width (DIPs)
     float winW_ = 0;    // window width in DIPs

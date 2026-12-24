@@ -58,6 +58,16 @@ void App::debug_command(int cmd, int arg) {
         break;
     }
     case 50: quit(0); break;
+    case 78: island_->set_capture_excluded(arg == 0); break; // island visible to screen grabs (1) or not (0)
+    case 80: { // log frame loop activity since the previous call
+        static ULONGLONG since = 0;
+        const ULONGLONG now = GetTickCount64();
+        const double s = since ? (now - since) / 1000.0 : 0;
+        if (s > 0) ADA_LOG(L"perf: %.1fs loops/s=%.1f frames/s=%.1f commits/s=%.1f", s, perf_.loops / s, perf_.frames / s, perf_.commits / s);
+        since = now;
+        perf_ = {};
+        break;
+    }
     case 60: { // log tracked apps
         for (auto& e : apps.apps()) {
             ADA_LOG(L"app id=%s name=%s pinned=%d windows=%zu badge=%d attention=%d", e.id.c_str(), e.name.c_str(), e.pinned,
