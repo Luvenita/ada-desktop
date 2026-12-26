@@ -45,7 +45,7 @@ Current features:
 |---|---|---|
 | Menu bar | `features/menu-bar` | top bar, status icons, smart auto-hide |
 | Island | `features/island` | dynamic island, now playing, lyrics (`api/lyrics`), file shelf (`api/shelf`) |
-| Control center | `features/control-center` | tile grid, sliders, edit mode, Do Not Disturb (`api/focus-assist`) |
+| Control center | `features/control-center` | tile grid, sliders, edit mode, quick note, Do Not Disturb (`api/focus-assist`) |
 | Dock | `features/dock` | dock, badges, live window previews, show-desktop sliver |
 | Launcher | `features/launcher` | Start menu replacement, search, app/file catalog (`api/catalog`) |
 | Focus timer | `features/focus-timer` | pomodoro widget, alarm sounds (`api/alarm-sounds`) |

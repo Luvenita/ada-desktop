@@ -46,8 +46,21 @@ std::vector<TileSlot> default_cc_layout() {
     return {
         {L"wifi", 2, 1},     {L"media", 2, 2},    {L"bluetooth", 2, 1}, {L"airplane", 2, 1},
         {L"calendar", 1, 1}, {L"snip", 1, 1},     {L"focus", 2, 1},    {L"dnd", 1, 1},
-        {L"timer", 1, 1},    {L"display", 4, 1},  {L"sound", 4, 1},
+        {L"timer", 1, 1},    {L"note", 4, 1},     {L"display", 4, 1},  {L"sound", 4, 1},
     };
+}
+
+// Bump when a new tile should also appear in layouts saved by older versions (once: a tile the user
+// removes afterwards stays removed).
+constexpr int kCcLayoutVersion = 1;
+
+static void upgrade_cc_layout(std::vector<TileSlot>& tiles, int from) {
+    if (from < 1 && std::none_of(tiles.begin(), tiles.end(), [](const TileSlot& t) { return t.id == L"note"; })) {
+        size_t at = tiles.size(); // under focus, bell and timer; at the end when none of them is shown
+        for (size_t i = 0; i < tiles.size(); ++i)
+            if (tiles[i].id == L"focus" || tiles[i].id == L"dnd" || tiles[i].id == L"timer") at = i + 1;
+        tiles.insert(tiles.begin() + (ptrdiff_t)at, {L"note", 4, 1});
+    }
 }
 
 void settings_load() {
@@ -108,7 +121,10 @@ void settings_load() {
                 }
                 if (!slot.id.empty()) tiles.push_back(slot);
             }
-            if (!tiles.empty()) s.ccLayout = tiles;
+            if (!tiles.empty()) {
+                upgrade_cc_layout(tiles, get_int(o, L"ccLayoutVersion", 0, 0, kCcLayoutVersion));
+                s.ccLayout = tiles;
+            }
         }
     } catch (winrt::hresult_error const& e) {
         ADA_LOG(L"settings load error %s", e.message().c_str());
@@ -155,6 +171,7 @@ void settings_save_now() {
             arr.Append(to);
         }
         o.SetNamedValue(L"ccLayout", arr);
+        o.SetNamedValue(L"ccLayoutVersion", J::JsonValue::CreateNumberValue(kCcLayoutVersion));
         std::string utf8 = winrt::to_string(o.Stringify());
         std::wstring tmp = path() + L".tmp";
         HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);

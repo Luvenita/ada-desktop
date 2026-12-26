@@ -10,10 +10,26 @@ void TextBox::erase_selection() {
     caret = anchor = a;
 }
 
+size_t TextBox::prev(size_t pos) const {
+    if (pos == 0) return 0;
+    --pos;
+    if (pos > 0 && IS_LOW_SURROGATE(text[pos]) && IS_HIGH_SURROGATE(text[pos - 1])) --pos;
+    return pos;
+}
+
+size_t TextBox::next(size_t pos) const {
+    if (pos >= text.size()) return text.size();
+    ++pos;
+    if (pos < text.size() && IS_LOW_SURROGATE(text[pos]) && IS_HIGH_SURROGATE(text[pos - 1])) ++pos;
+    return pos;
+}
+
 bool TextBox::on_char(wchar_t ch) {
     if (ch < 32 || ch == 127) return false;
     erase_selection();
-    if (text.size() >= 400) return true;
+    reveal_ = true;
+    // An emoji arrives as two characters: only start one when both halves fit.
+    if (text.size() + (IS_HIGH_SURROGATE(ch) ? 1 : 0) >= maxLength) return true;
     text.insert(text.begin() + (ptrdiff_t)caret, ch);
     caret = anchor = caret + 1;
     blinkStart = GetTickCount64();
@@ -21,8 +37,10 @@ bool TextBox::on_char(wchar_t ch) {
 }
 
 bool TextBox::on_key(UINT vk) {
-    bool shift = GetKeyState(VK_SHIFT) < 0, ctrl = GetKeyState(VK_CONTROL) < 0;
+    bool shift = GetKeyState(VK_SHIFT) < 0;
+    bool ctrl = GetKeyState(VK_CONTROL) < 0 && GetKeyState(VK_MENU) >= 0; // AltGr reports Ctrl+Alt
     blinkStart = GetTickCount64();
+    reveal_ = true;
     auto move = [&](size_t pos) {
         caret = pos;
         if (!shift) anchor = caret;
@@ -30,24 +48,46 @@ bool TextBox::on_key(UINT vk) {
     switch (vk) {
     case VK_LEFT:
         if (!shift && caret != anchor) move(std::min(caret, anchor));
-        else if (caret > 0) move(caret - 1);
+        else if (caret > 0) move(prev(caret));
         return true;
     case VK_RIGHT:
         if (!shift && caret != anchor) move(std::max(caret, anchor));
-        else if (caret < text.size()) move(caret + 1);
+        else if (caret < text.size()) move(next(caret));
         return true;
-    case VK_HOME: move(0); return true;
-    case VK_END: move(text.size()); return true;
+    case VK_UP:
+    case VK_DOWN:
+        if (!multiline) return false;
+        move(line_from(caret, vk == VK_UP ? -1 : 1));
+        return true;
+    case VK_RETURN:
+        if (!multiline) return false;
+        erase_selection();
+        if (text.size() < maxLength) {
+            text.insert(text.begin() + (ptrdiff_t)caret, L'\n');
+            caret = anchor = caret + 1;
+        }
+        return true;
+    case VK_HOME: {
+        size_t br = multiline && !ctrl && caret > 0 ? text.rfind(L'\n', caret - 1) : std::wstring::npos;
+        move(br == std::wstring::npos ? 0 : br + 1);
+        return true;
+    }
+    case VK_END: {
+        size_t br = multiline && !ctrl ? text.find(L'\n', caret) : std::wstring::npos;
+        move(br == std::wstring::npos ? text.size() : br);
+        return true;
+    }
     case VK_BACK:
         if (caret != anchor) erase_selection();
         else if (caret > 0) {
-            text.erase(caret - 1, 1);
-            caret = anchor = caret - 1;
+            size_t p = prev(caret);
+            text.erase(p, caret - p);
+            caret = anchor = p;
         }
         return true;
     case VK_DELETE:
         if (caret != anchor) erase_selection();
-        else if (caret < text.size()) text.erase(caret, 1);
+        else if (caret < text.size()) text.erase(caret, next(caret) - caret);
         return true;
     }
     if (ctrl) {
@@ -78,10 +118,12 @@ bool TextBox::on_key(UINT vk) {
                 if (HANDLE h = GetClipboardData(CF_UNICODETEXT)) {
                     std::wstring s = static_cast<const wchar_t*>(GlobalLock(h));
                     GlobalUnlock(h);
+                    if (multiline) std::erase(s, L'\r');
                     for (auto& ch : s)
-                        if (ch == L'\r' || ch == L'\n' || ch == L'\t') ch = L' ';
+                        if (ch == L'\r' || (ch == L'\n' && !multiline) || ch == L'\t') ch = L' ';
                     erase_selection();
-                    s = s.substr(0, 400 - std::min<size_t>(400, text.size()));
+                    s = s.substr(0, maxLength - std::min(maxLength, text.size()));
+                    if (!s.empty() && IS_HIGH_SURROGATE(s.back())) s.pop_back();
                     text.insert(caret, s);
                     caret = anchor = caret + s.size();
                 }
@@ -94,6 +136,7 @@ bool TextBox::on_key(UINT vk) {
 }
 
 void TextBox::paint(Canvas& c, D2D1_RECT_F r, const std::wstring& placeholder) {
+    if (multiline) return paint_multiline(c, r, placeholder);
     if (chrome) {
         c.fill_rrect(r, 9.f, white(focused ? 0.16f : 0.10f));
         if (focused) c.stroke_rrect(inset(r, -1, -1), 10.f, with_alpha(theme::blue(), 0.85f), 2.f);
@@ -145,5 +188,93 @@ void TextBox::click_at(float localX) {
 }
 
 void TextBox::click(Canvas*, float localX) { click_at(localX); }
+
+void TextBox::paint_multiline(Canvas& c, D2D1_RECT_F r, const std::wstring& placeholder) {
+    layout_.Reset();
+    if (FAILED(gfx::G().dw->CreateTextLayout(text.c_str(), (UINT32)text.size(), gfx::text_format(fontSize, gfx::Weight::Regular),
+                                             rw(r), 100000.f, &layout_)))
+        return;
+    layout_->SetWordWrapping(DWRITE_WORD_WRAPPING_EMERGENCY_BREAK); // long links break instead of leaving the box
+    layout_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+    layout_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+    float cx = 0, cy = 0;
+    DWRITE_HIT_TEST_METRICS hm{};
+    layout_->HitTestTextPosition((UINT32)caret, FALSE, &cx, &cy, &hm);
+    DWRITE_TEXT_METRICS tm{};
+    layout_->GetMetrics(&tm);
+    float content = std::max(tm.height, cy + hm.height); // a trailing line break opens one more line
+    maxScroll_ = std::max(0.f, content - rh(r));
+    if (reveal_) {
+        if (cy < scroll_) scroll_ = cy;
+        if (cy + hm.height > scroll_ + rh(r)) scroll_ = cy + hm.height - rh(r);
+        reveal_ = false;
+    }
+    scroll_ = std::clamp(scroll_, 0.f, maxScroll_);
+    origin_ = D2D1::Point2F(r.left, r.top + std::max(0.f, (rh(r) - content) / 2) - scroll_);
+
+    c.push_clip(r);
+    if (text.empty()) c.text(placeholder, r, ts(fontSize, gfx::Weight::Regular, theme::text2()));
+    if (caret != anchor) {
+        UINT32 a = (UINT32)std::min(caret, anchor), n = (UINT32)std::max(caret, anchor) - a, count = 0;
+        layout_->HitTestTextRange(a, n, origin_.x, origin_.y, nullptr, 0, &count);
+        std::vector<DWRITE_HIT_TEST_METRICS> rows(count);
+        if (count && SUCCEEDED(layout_->HitTestTextRange(a, n, origin_.x, origin_.y, rows.data(), count, &count)))
+            for (auto& m : rows)
+                c.fill_rect(D2D1::RectF(m.left, m.top, m.left + std::max(m.width, 3.f), m.top + m.height),
+                            with_alpha(theme::blue(), 0.55f));
+    }
+    if (!text.empty()) c.dc()->DrawTextLayout(origin_, layout_.Get(), c.brush(white(c.opacity())));
+    if (focused && ((GetTickCount64() - blinkStart) / 530) % 2 == 0) {
+        float x = std::min(origin_.x + cx + 0.75f, r.right - 1.f);
+        c.line(D2D1::Point2F(x, origin_.y + cy + 1), D2D1::Point2F(x, origin_.y + cy + hm.height - 1), white(), 1.5f, false);
+    }
+    c.pop_clip();
+}
+
+size_t TextBox::hit(float x, float y) {
+    if (!layout_) return text.size();
+    BOOL trailing = FALSE, inside = FALSE;
+    DWRITE_HIT_TEST_METRICS hm{};
+    layout_->HitTestPoint(x, y, &trailing, &inside, &hm);
+    size_t pos = std::min<size_t>(text.size(), hm.textPosition);
+    // Past the end of a line the trailing edge of the line break would be the next line.
+    if (trailing && !(pos < text.size() && text[pos] == L'\n')) pos = std::min<size_t>(text.size(), pos + hm.length);
+    return pos;
+}
+
+size_t TextBox::line_from(size_t pos, int dir) {
+    if (!layout_) return pos;
+    float x = 0, y = 0;
+    DWRITE_HIT_TEST_METRICS hm{};
+    layout_->HitTestTextPosition((UINT32)pos, FALSE, &x, &y, &hm);
+    float target = y + hm.height * 0.5f + dir * hm.height;
+    if (target < 0) return 0;
+    float lastX = 0, lastY = 0;
+    DWRITE_HIT_TEST_METRICS last{};
+    layout_->HitTestTextPosition((UINT32)text.size(), FALSE, &lastX, &lastY, &last);
+    if (target > lastY + last.height) return text.size();
+    // On an empty last line there is no character to hit.
+    if (target > lastY && !text.empty() && text.back() == L'\n') return text.size();
+    return hit(x, target);
+}
+
+void TextBox::click_point(float x, float y, bool extendSelection) {
+    float ly = y - origin_.y;
+    float lastX = 0, lastY = 0;
+    DWRITE_HIT_TEST_METRICS last{};
+    if (layout_) layout_->HitTestTextPosition((UINT32)text.size(), FALSE, &lastX, &lastY, &last);
+    bool emptyLast = !text.empty() && text.back() == L'\n' && ly > lastY;
+    caret = emptyLast ? text.size() : hit(x - origin_.x, ly);
+    if (!extendSelection) anchor = caret;
+    reveal_ = true;
+    blinkStart = GetTickCount64();
+}
+
+bool TextBox::scroll_by(float dy) {
+    float to = std::clamp(scroll_ + dy, 0.f, maxScroll_);
+    if (to == scroll_) return false;
+    scroll_ = to;
+    return true;
+}
 
 } // namespace ada::ui

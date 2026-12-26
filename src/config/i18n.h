@@ -50,6 +50,7 @@ namespace ada {
     X(Files, "files", "dosya")                                                                              \
     X(Today, "Today", "Bugün")                                                                              \
     X(AddNote, "Add a note...", "Not ekle...")                                                              \
+    X(QuickNote, "Write a note...", "Not yaz...")                                                           \
     X(NoNotes, "No notes for this day", "Bu güne not yok")                                                  \
     X(Timer, "Timer", "Zamanlayıcı")                                                                        \
     X(TimerDone, "Time's up", "Süre doldu")                                                                 \

@@ -10,6 +10,7 @@ namespace J = winrt::Windows::Data::Json;
 
 namespace {
 Notes* g_pending = nullptr;
+constexpr wchar_t kQuick[] = L"quick";
 std::wstring path() { return app_data_dir() + L"\\notes.json"; }
 void CALLBACK save_proc(HWND, UINT, UINT_PTR id, DWORD) {
     KillTimer(nullptr, id);
@@ -119,5 +120,19 @@ void Notes::update(int y, int m, int d, size_t index, const std::wstring& text) 
 }
 
 void Notes::remove(int y, int m, int d, size_t index) { update(y, m, d, index, L""); }
+
+const std::wstring& Notes::quick() const {
+    static const std::wstring empty, sample = L"Call the printer about the posters\nNew idea: weekly digest";
+    if (demo_on()) return sample;
+    auto it = data_.find(kQuick);
+    return it == data_.end() || it->second.empty() ? empty : it->second.front();
+}
+
+void Notes::set_quick(const std::wstring& text) {
+    if (demo_on() || text == quick()) return;
+    if (text.empty()) data_.erase(kQuick);
+    else data_[kQuick] = {text};
+    save_soon();
+}
 
 } // namespace ada::sys

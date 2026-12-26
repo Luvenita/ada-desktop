@@ -1,6 +1,7 @@
 #pragma once
 #include "config/settings.h"
 #include "lib/graphics/surface.h"
+#include "components/text-box.h"
 #include "components/widgets.h"
 #include "app/app.h"
 
@@ -21,6 +22,8 @@ public:
     void on_mouse_up(float x, float y, int button) override;
     void on_wheel(float x, float y, float delta) override;
     void on_key(UINT vk, bool down) override;
+    void on_char(wchar_t ch) override;
+    int ambient_interval_ms() const override; // caret blink while the note is being edited
     void on_activate(bool active) override;
     HCURSOR cursor_at(float x, float y) override;
     void refresh() { invalidate(); }
@@ -49,6 +52,8 @@ private:
     void paint_media(Canvas& c, D2D1_RECT_F r, int index);
     void paint_slider(Canvas& c, D2D1_RECT_F r, bool display, int index);
     void paint_focus(Canvas& c, D2D1_RECT_F r, int index);
+    void paint_note(Canvas& c, D2D1_RECT_F r);
+    void note_changed();
     void activate_tile(int index, float x, float y);
     int tile_at(float x, float y) const;
     void set_slider(int index, float x);
@@ -69,15 +74,17 @@ private:
     int hot_ = -1;
 
     // interaction
-    enum class Drag { None, Slider, Resize, Move } drag_ = Drag::None;
+    enum class Drag { None, Slider, Resize, Move, NoteSelect } drag_ = Drag::None;
     int dragIndex_ = -1;
     D2D1_POINT_2F dragStart_{};
     D2D1_POINT_2F dragPos_{};
     D2D1_RECT_F dragRect0_{};
     bool timerPicker_ = false;
+    TextBox note_;
 };
 
 enum CcId { kTileBase = 100, kRemoveBase = 200, kResizeBase = 300, kAddBase = 400, kEditBtn = 500, kResetBtn,
-            kDoneBtn, kTimerPresetBase = 600, kMediaPrev = 700, kMediaPlay, kMediaNext };
+            kDoneBtn, kTimerPresetBase = 600, kMediaPrev = 700, kMediaPlay, kMediaNext,
+            kNoteClear = 800 };
 
 } // namespace ada::ui

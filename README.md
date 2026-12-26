@@ -37,7 +37,8 @@ menu bar, dynamic island, control center, dock and launcher, while staying near 
 - **Dynamic island**: now playing with album colour matching, synced lyrics (LRCLIB), volume and
   brightness indicator, battery activity, timer, file shelf.
 - **Control center**: editable tile grid (Wi-Fi, Bluetooth, airplane mode, media, display and sound
-  sliders, Do Not Disturb, screenshot, calendar, timer, focus).
+  sliders, Do Not Disturb, screenshot, calendar, timer, focus) and a quick note that stays until you
+  delete it.
 - **Dock**: pinned and running apps, notification badges, magnification, live window previews,
   show-desktop sliver.
 - **Launcher**: Start menu replacement with pinned apps, all apps, recommendations and search across

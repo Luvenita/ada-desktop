@@ -21,6 +21,9 @@ bool ControlCenter::init() {
     o.title = L"Ada Control Center";
     o.noActivate = false;
     o.usesGlass = true;
+    note_.multiline = true;
+    note_.chrome = false;
+    note_.maxLength = 4000;
     return create(o);
 }
 
@@ -28,6 +31,7 @@ std::vector<std::pair<int, int>> ControlCenter::allowed_sizes(const std::wstring
     if (id == L"wifi" || id == L"bluetooth" || id == L"airplane") return {{2, 1}, {1, 2}, {1, 1}};
     if (id == L"focus") return {{2, 1}, {1, 1}};
     if (id == L"media") return {{2, 2}, {4, 2}, {2, 1}};
+    if (id == L"note") return {{4, 1}, {4, 2}, {2, 1}, {2, 2}};
     if (is_slider(id)) return {{4, 1}, {2, 1}};
     return {{1, 1}, {2, 1}};
 }
@@ -130,6 +134,9 @@ void ControlCenter::open() {
     edit_ = false;
     timerPicker_ = false;
     editT_.snap(0.f);
+    note_.set(App::get().notes.quick());
+    note_.caret = note_.anchor = 0; // a long note shows its beginning
+    note_.focused = false;
     relayout();
     if (!shown()) appear_.snap(0.f);
     appear_.set(1.f, springs::snappy);
@@ -141,6 +148,7 @@ void ControlCenter::close() {
     if (!open_) return;
     open_ = false;
     drag_ = Drag::None;
+    note_.focused = false;
     if (edit_) {
         edit_ = false;
         settings_changed();
@@ -295,12 +303,32 @@ void ControlCenter::paint_focus(Canvas& c, D2D1_RECT_F r, int index) {
     D2D1_COLOR_F col = app.focus.breakMode ? theme::green() : theme::blue();
     paint_toggle(c, r, icon::timer, mode, sub, owned, col, index);
 }
+
+void ControlCenter::paint_note(Canvas& c, D2D1_RECT_F r) {
+    if (note_.focused) c.stroke_rrect(inset(r, 1, 1), 21.f, with_alpha(theme::blue(), 0.85f), 2.f);
+    bool wide = rw(r) > 200.f;
+    if (wide) c.icon(icon::note, D2D1::Point2F(r.left + 23, r.top + 32), 17, white(0.75f));
+    note_.paint(c, D2D1::RectF(r.left + (wide ? 42.f : 14.f), r.top + 8, r.right - 38, r.bottom - 8), T(S::QuickNote));
+    if (note_.text.empty() || edit_) return;
+    D2D1_POINT_2F p = D2D1::Point2F(r.right - 21, r.top + 21);
+    hits_.add(kNoteClear, D2D1::RectF(p.x - 13, p.y - 13, p.x + 13, p.y + 13));
+    c.fill_circle(p, 10, hot_ == kNoteClear ? with_alpha(theme::red(), 0.9f) : white(0.14f));
+    c.icon(icon::dismiss, p, 11, white());
+}
+
+void ControlCenter::note_changed() {
+    App::get().notes.set_quick(note_.text);
+    invalidate();
+}
+
+int ControlCenter::ambient_interval_ms() const { return open_ && note_.focused ? 265 : -1; }
+
 void ControlCenter::paint_tile(Canvas& c, const TileSlot& t, D2D1_RECT_F r, int index, float alpha) {
     auto& app = App::get();
     float w = rw(r), h = rh(r);
     bool circle = std::fabs(w - h) < 2.f && w <= theme::kCell + 1;
     float radius = circle ? w / 2 : (t.id == L"media" ? 24.f
-                                     : is_slider(t.id) ? 22.f
+                                     : is_slider(t.id) || t.id == L"note" ? 22.f
                                                        : std::min(w, h) / 2);
     float hv = hover_.get(kTileBase + index).value();
     hover_.get(kTileBase + index).set(hot_ == kTileBase + index && !edit_ ? 1.f : 0.f);
@@ -331,6 +359,8 @@ void ControlCenter::paint_tile(Canvas& c, const TileSlot& t, D2D1_RECT_F r, int 
         paint_media(c, r, index);
     } else if (t.id == L"display" || t.id == L"sound") {
         paint_slider(c, r, t.id == L"display", index);
+    } else if (t.id == L"note") {
+        paint_note(c, r);
     } else if (t.id == L"focus") {
         paint_focus(c, r, index);
     } else if (t.id == L"calendar") {
@@ -577,7 +607,24 @@ void ControlCenter::on_mouse_down(float x, float y, int button) {
         invalidate();
         return;
     }
+    bool overNote = !edit_ && tile_at(x, y) >= 0 && L[tile_at(x, y)].id == L"note";
+    if (note_.focused != overNote) {
+        note_.focused = overNote;
+        invalidate();
+    }
     if (id < 0) return;
+    if (id == kNoteClear) {
+        note_.set(L"");
+        note_.focused = true; // ready for the next one
+        note_changed();
+        return;
+    }
+    if (overNote) {
+        note_.click_point(x, y, GetKeyState(VK_SHIFT) < 0);
+        drag_ = Drag::NoteSelect;
+        invalidate();
+        return;
+    }
     if (id == kEditBtn) {
         edit_ = true;
         timerPicker_ = false;
@@ -655,6 +702,11 @@ void ControlCenter::on_mouse_move(float x, float y) {
         set_slider(dragIndex_, x);
         return;
     }
+    if (drag_ == Drag::NoteSelect) {
+        note_.click_point(x, y, true);
+        invalidate();
+        return;
+    }
     if (drag_ == Drag::Resize && dragIndex_ >= 0 && dragIndex_ < (int)L.size()) {
         float pitch = theme::kCell + theme::kGap;
         float wantW = (x - dragRect0_.left + theme::kGap) / pitch;
@@ -726,6 +778,8 @@ void ControlCenter::on_wheel(float x, float y, float delta) {
     if (L[t].id == L"sound") {
         app.audio.set_volume(app.audio.volume() + delta * 0.04f);
         app.refresh_bar();
+    } else if (L[t].id == L"note") {
+        note_.scroll_by(-delta * 32.f);
     } else if (L[t].id == L"display") {
         app.brightness.set(std::clamp(app.brightness.get() + (int)(delta * 5), 0, 100));
     }
@@ -733,8 +787,15 @@ void ControlCenter::on_wheel(float x, float y, float delta) {
 }
 
 void ControlCenter::on_key(UINT vk, bool down) {
+    if (down && note_.focused && vk != VK_ESCAPE) {
+        if (note_.on_key(vk)) note_changed();
+        return;
+    }
     if (down && vk == VK_ESCAPE) {
-        if (edit_) {
+        if (note_.focused) {
+            note_.focused = false;
+            invalidate();
+        } else if (edit_) {
             edit_ = false;
             editT_.set(0.f);
             settings_changed();
@@ -745,6 +806,10 @@ void ControlCenter::on_key(UINT vk, bool down) {
     }
 }
 
+void ControlCenter::on_char(wchar_t ch) {
+    if (note_.focused && note_.on_char(ch)) note_changed();
+}
+
 void ControlCenter::on_activate(bool active) {
     if (!active && open_ && drag_ == Drag::None) App::get().close_panels();
 }
@@ -753,6 +818,8 @@ HCURSOR ControlCenter::cursor_at(float x, float y) {
     int id = hits_.at(x, y);
     if (id >= kResizeBase && id < kResizeBase + 100) return LoadCursorW(nullptr, IDC_SIZENWSE);
     if (edit_ && id >= kTileBase && id < kTileBase + 100) return LoadCursorW(nullptr, IDC_SIZEALL);
+    int t = tile_at(x, y);
+    if (t >= 0 && t < (int)settings().ccLayout.size() && settings().ccLayout[t].id == L"note") return LoadCursorW(nullptr, IDC_IBEAM);
     if (id >= 0) return LoadCursorW(nullptr, IDC_HAND);
     return LoadCursorW(nullptr, IDC_ARROW);
 }
