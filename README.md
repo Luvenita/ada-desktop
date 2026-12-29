@@ -39,7 +39,7 @@ menu bar, dynamic island, control center, dock and launcher, while staying near 
 - **Control center**: editable tile grid (Wi-Fi, Bluetooth, airplane mode, media, display and sound
   sliders, Do Not Disturb, screenshot, calendar, timer, focus) and a quick note that stays until you
   delete it.
-- **Dock**: pinned and running apps, notification badges, magnification, live window previews,
+- **Dock**: pinned and running apps, drag to reorder, notification badges, magnification, live window previews,
   show-desktop sliver.
 - **Launcher**: Start menu replacement with pinned apps, all apps, recommendations and search across
   apps, settings and files; opens with the Win key.

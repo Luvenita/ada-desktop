@@ -45,7 +45,8 @@ public:
     void shutdown();
     bool handle_message(UINT msg, WPARAM wp, LPARAM lp); // true if consumed
 
-    // Pinned apps first (in pin order), then other running apps (in first-seen order).
+    // In dock order. Like the Windows taskbar: pinned and merely running apps mix freely, a newly
+    // started app goes to the end, and only pinned apps keep their place after they are closed.
     const std::vector<AppEntry>& apps() const;
     const AppEntry* find(const std::wstring& id) const;
     HWND foreground_app_window() const; // last activated window that belongs to an entry, or null
@@ -60,7 +61,7 @@ public:
     void close(HWND hwnd);               // polite WM_CLOSE
     void launch(const AppEntry& app);    // start a new instance
     void set_pinned(const std::wstring& appId, bool pinned);
-    void move_pinned(const std::wstring& appId, int newIndex); // index among pinned entries
+    void move(const std::wstring& appId, int newIndex); // index in apps() once the app has been moved
 
     std::function<void()> on_changed;
 

@@ -1,6 +1,6 @@
 #pragma once
 // macOS style Dock: pinned + running apps with magnification, running dots, notification
-// badges, smart hiding, live window previews (DWM thumbnails) and a context menu.
+// badges, smart hiding, drag to reorder, live window previews (DWM thumbnails) and a context menu.
 #include "lib/graphics/surface.h"
 #include "lib/windows/apps.h"
 #include "components/widgets.h"
@@ -65,7 +65,12 @@ public:
         ComPtr<ID2D1Bitmap1> icon;
         Spring appear{0.f, springs::smooth};
         Spring bounce{0.f, springs::bouncy};
-        float x = 0, w = 0, scale = 1; // laid out each frame (DIPs, window-local)
+        Spring shift{0.f, springs::snappy}; // horizontal distance from its slot (DIPs), reordering
+        Spring lift{0.f, springs::snappy};  // 1 while it is carried by the pointer
+        Spring rise{0.f, springs::snappy};  // how far the pointer pulled it up (DIPs)
+        float x = 0, w = 0, scale = 1; // its slot, laid out each frame (DIPs, window-local)
+        bool placed = false;           // x and w are valid
+        float centre() const { return x + w / 2 + shift.value(); }
     };
 
 private:
@@ -76,6 +81,12 @@ private:
     void click_item(Item& it, int button);
     void open_preview(int index, bool menu);
     int item_at(float x, float y) const;
+    int index_of(const std::wstring& id) const;
+    float rest_centre(int appIndex) const; // slot centre of the n-th app without magnification
+    float carried_centre(const Item& it) const;
+    void begin_drag(float x, float y);
+    void drag_to(float x, float y);
+    void end_drag(bool commit);
     D2D1_RECT_F base_rect_px() const; // the dock bar itself (screen px)
     bool any_window_overlaps(const RECT& r) const;
     void launch_start_menu();
@@ -91,6 +102,16 @@ private:
     int hot_ = -1;
     int pressed_ = -1;
     ULONGLONG hotSince_ = 0;
+    // Dragging an app to another place. The new order is only a preview until the button is released.
+    bool dragging_ = false;
+    bool releasing_ = false;    // the button came up: losing the mouse capture is expected
+    std::wstring dragId_;
+    int dragSlot_ = 0;          // place among the apps
+    float pressX_ = 0, pressUp_ = 0; // where the button went down (DIPs; up = above the window bottom)
+    float dragX_ = 0;           // pointer
+    float grab_ = 0;            // where the icon was grabbed, -0.5 left edge .. 0.5 right edge
+    float grabSkew_ = 0;        // slot centre - icon centre at the start (magnification moves icons)
+    Spring gapX_{0.f, springs::snappy}; // the free slot under the carried icon, from the dock centre
     bool expanded_ = false;
     bool suppressed_ = false;
     bool wantVisible_ = true;

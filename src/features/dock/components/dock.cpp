@@ -22,6 +22,11 @@ constexpr float kHeadroom = 78.f;    // magnified icons + name label
 constexpr float kMag = 1.55f;        // max magnification
 constexpr float kRange = 2.7f;       // magnification falloff (in slots)
 constexpr float kSepW = 1.f;
+constexpr float kPitch = kIcon + kGap;
+constexpr float kDragStart = 6.f;    // pointer travel that turns a press into a drag
+constexpr float kCarryScale = 0.16f; // a carried icon grows by this much ...
+constexpr float kCarryRise = 8.f;    // ... and floats this far above its slot
+constexpr int kEscHotkey = 1;
 
 float slot_w(const Dock::Item& it) {
     if (it.kind == Dock::Item::Separator) return kSepW + 6.f;
@@ -84,6 +89,7 @@ void Dock::settings_changed() {
 void Dock::set_suppressed(bool s) {
     suppressed_ = s;
     if (s) {
+        end_drag(false);
         preview_->close();
         hide();
     }
@@ -112,6 +118,22 @@ void Dock::preview_closed() { invalidate(); }
 
 void Dock::rebuild_items() {
     auto& apps = App::get().apps;
+    if (dragging_ && !apps.find(dragId_)) end_drag(false); // the app was closed while it was carried
+    const size_t before = items_.size();
+    const float oldMid = winW_ / 2;
+    std::wstring hotId = hot_ >= 0 && hot_ < (int)items_.size() ? items_[hot_].id : L"";
+    std::wstring pressedId = pressed_ >= 0 && pressed_ < (int)items_.size() ? items_[pressed_].id : L"";
+    std::vector<const sys::AppEntry*> order;
+    for (auto& e : apps.apps()) order.push_back(&e);
+    if (dragging_) {
+        auto at = std::find_if(order.begin(), order.end(), [&](const sys::AppEntry* e) { return e->id == dragId_; });
+        if (at != order.end()) {
+            const sys::AppEntry* carried = *at;
+            order.erase(at);
+            dragSlot_ = std::clamp(dragSlot_, 0, (int)order.size());
+            order.insert(order.begin() + dragSlot_, carried);
+        }
+    }
     std::vector<Item> next;
     auto take = [&](Item::Kind k, const std::wstring& id) -> Item& {
         for (auto& old : items_)
@@ -129,7 +151,8 @@ void Dock::rebuild_items() {
         return next.back();
     };
     take(Item::Start, L"#start").name = T(S::StartMenu);
-    for (auto& e : apps.apps()) {
+    for (auto* entry : order) {
+        auto& e = *entry;
         Item& it = take(Item::App, e.id);
         bool wasAttention = it.attention;
         it.name = e.name;
@@ -149,9 +172,29 @@ void Dock::rebuild_items() {
     take(Item::Trash, L"#trash").name = T(S::RecycleBin);
     take(Item::Desktop, L"#desktop").name = T(S::ShowDesktop);
     items_ = std::move(next);
-    if (hot_ >= (int)items_.size()) hot_ = -1;
+    hot_ = hotId.empty() ? -1 : index_of(hotId);
+    pressed_ = pressedId.empty() ? -1 : index_of(pressedId);
+    std::vector<float> was;
+    for (auto& it : items_) was.push_back(it.centre() - oldMid);
     // Window width depends on the item count.
     layout();
+    if (items_.size() != before) return;
+    // Same icons in another order: let them slide from where they were.
+    compute_layout(mouseX_, mouseX_ >= 0);
+    for (size_t i = 0; i < items_.size(); ++i) {
+        auto& it = items_[i];
+        if (!it.placed || (dragging_ && it.id == dragId_)) continue;
+        float v = it.shift.velocity();
+        it.shift.snap(it.shift.value() + was[i] - (it.centre() - winW_ / 2));
+        it.shift.set(0.f);
+        it.shift.kick(v);
+    }
+}
+
+int Dock::index_of(const std::wstring& id) const {
+    for (size_t i = 0; i < items_.size(); ++i)
+        if (items_[i].id == id) return (int)i;
+    return -1;
 }
 
 D2D1_RECT_F Dock::base_rect_px() const {
@@ -242,6 +285,88 @@ void Dock::compute_layout(float mouseX, bool hovering) {
         x += it.w + kGap * it.appear.value();
     }
     barW_ = total + 2 * kPadX;
+    for (auto& it : items_) {
+        it.placed = true;
+        if (dragging_ && it.id == dragId_) it.shift.snap(carried_centre(it) - (it.x + it.w / 2));
+    }
+}
+
+float Dock::rest_centre(int appIndex) const {
+    float total = -kGap, before = 0;
+    bool counting = true;
+    for (auto& it : items_) {
+        if (it.kind == Item::App) counting = false;
+        total += slot_w(it) + kGap;
+        if (counting) before += slot_w(it) + kGap;
+    }
+    return winW_ / 2 - total / 2 + before + appIndex * kPitch + kIcon / 2;
+}
+
+float Dock::carried_centre(const Item& it) const {
+    int apps = (int)std::count_if(items_.begin(), items_.end(), [](const Item& i) { return i.kind == Item::App; });
+    float size = kIcon * it.scale * (1.f + kCarryScale * it.lift.value());
+    // Stays among the apps: Start, the bin and the desktop button have fixed places.
+    return std::clamp(dragX_ - grab_ * size, rest_centre(0) - kPitch * 0.4f, rest_centre(apps - 1) + kPitch * 0.4f);
+}
+
+void Dock::begin_drag(float x, float y) {
+    if (pressed_ < 0 || pressed_ >= (int)items_.size() || items_[pressed_].kind != Item::App) return;
+    preview_->close();
+    auto& it = items_[pressed_];
+    int slot = 0;
+    for (int i = 0; i < pressed_; ++i) slot += items_[i].kind == Item::App;
+    dragId_ = it.id;
+    dragSlot_ = slot;
+    dragX_ = x;
+    grab_ = std::clamp((pressX_ - it.centre()) / std::max(1.f, it.w), -0.5f, 0.5f);
+    grabSkew_ = std::clamp(rest_centre(slot) - it.centre(), -kPitch * 0.9f, kPitch * 0.9f);
+    dragging_ = true;
+    pressed_ = -1;
+    hot_ = -1;
+    hover_.set(0.f); // the row calms down: slots stay where they are while aiming
+    it.lift.set(1.f);
+    gapX_.snap(it.x + it.w / 2 - winW_ / 2);
+    // The dock never has the keyboard focus. A hotkey also keeps Esc away from the app that has it.
+    RegisterHotKey(hwnd_, kEscHotkey, MOD_NOREPEAT, VK_ESCAPE);
+    drag_to(x, y);
+}
+
+void Dock::drag_to(float x, float y) {
+    int i = index_of(dragId_);
+    if (i < 0) return;
+    dragX_ = x;
+    auto& it = items_[i];
+    float up = std::max(0.f, height() - y - pressUp_);
+    it.rise.snap(24.f * up / (up + 40.f)); // follows less and less: it belongs to the dock
+
+    int apps = (int)std::count_if(items_.begin(), items_.end(), [](const Item& a) { return a.kind == Item::App; });
+    float skew = grabSkew_ * std::max(0.f, 1.f - std::fabs(x - pressX_) / kPitch);
+    float place = (carried_centre(it) + skew - rest_centre(0)) / kPitch;
+    // Changes places a little past the middle, so that a resting hand does not make icons flicker.
+    if (std::fabs(place - dragSlot_) > 0.56f) {
+        int slot = std::clamp((int)std::lround(place), 0, apps - 1);
+        if (slot != dragSlot_) {
+            dragSlot_ = slot;
+            rebuild_items();
+        }
+    }
+    invalidate();
+}
+
+void Dock::end_drag(bool commit) {
+    if (!dragging_) return;
+    dragging_ = false;
+    UnregisterHotKey(hwnd_, kEscHotkey);
+    if (GetCapture() == hwnd_) ReleaseCapture();
+    if (int i = index_of(dragId_); i >= 0) {
+        items_[i].lift.set(0.f);
+        items_[i].rise.set(0.f);
+    }
+    if (!mouse_inside()) mouseX_ = -1;
+    if (commit) App::get().apps.move(dragId_, dragSlot_);
+    else rebuild_items(); // back to the order the apps service still has
+    nextPoll_ = 0;
+    invalidate();
 }
 
 int Dock::item_at(float x, float y) const {
@@ -278,28 +403,38 @@ void Dock::paint(Canvas& c) {
     c.glass(bar, 20.f, dock_glass());
     c.stroke_rrect(inset(bar, 0.5f, 0.5f), 19.5f, white(0.10f), 1.f);
 
-    for (size_t i = 0; i < items_.size(); ++i) {
+    auto draw_item = [&](size_t i) {
         auto& it = items_[i];
         float a = it.appear.value();
-        if (a < 0.02f) continue;
+        if (a < 0.02f) return;
         if (it.kind == Item::Separator) {
-            float sx = it.x + it.w / 2;
+            float sx = it.centre();
             c.line(D2D1::Point2F(sx, bar.top + 12), D2D1::Point2F(sx, bar.bottom - 12), white(0.28f), 1.f);
-            continue;
+            return;
         }
         if (it.kind == Item::Desktop) {
             // Windows-style "show desktop" sliver at the far end of the dock.
-            float sx = it.x + it.w / 2;
+            float sx = it.centre();
             bool hot = hot_ == (int)i;
             D2D1_RECT_F pill = D2D1::RectF(sx - 1.6f, bar.top + 16, sx + 1.6f, bar.bottom - 16);
             if (hot) c.fill_rrect(D2D1::RectF(sx - 6.f, bar.top + 9, sx + 6.f, bar.bottom - 9), 6.f, white(0.14f));
             c.fill_rrect(pill, 1.6f, white(hot ? 0.85f : 0.38f));
-            continue;
+            return;
         }
-        float size = kIcon * it.scale * a;
+        float cx = it.centre();
+        float lift = std::max(0.f, it.lift.value());
+        float size = kIcon * it.scale * a * (1.f + kCarryScale * lift);
         float hop = std::max(0.f, it.bounce.value()) * 22.f;
-        float bottom = barBottom - 8.f - hop;
-        D2D1_RECT_F r = D2D1::RectF(it.x + (it.w - size) / 2, bottom - size, it.x + (it.w + size) / 2, bottom);
+        float bottom = barBottom - 8.f - hop - kCarryRise * lift - it.rise.value();
+        D2D1_RECT_F r = D2D1::RectF(cx - size / 2, bottom - size, cx + size / 2, bottom);
+        if (lift > 0.01f) {
+            // Soft shadow on the bar below a floating icon (icons have all kinds of outlines).
+            for (int k = 0; k < 6; ++k) {
+                float hw = size * (0.24f + 0.045f * k), hh = 1.5f + 1.1f * k;
+                float sy = barBottom - 8.f;
+                c.fill_rrect(D2D1::RectF(cx - hw, sy - hh, cx + hw, sy + hh), hh, black(0.085f * std::min(1.f, lift)));
+            }
+        }
         bool pressed = pressed_ == (int)i;
         if (pressed) r = inset(r, size * 0.04f, size * 0.04f);
 
@@ -322,7 +457,7 @@ void Dock::paint(Canvas& c) {
         if (pressed) c.fill_rrect(r, size * 0.24f, black(0.25f));
 
         // running indicator
-        if (it.running) c.fill_circle(D2D1::Point2F(it.x + it.w / 2, barBottom - 3.5f), 2.1f, white(0.85f));
+        if (it.running) c.fill_circle(D2D1::Point2F(cx, barBottom - 3.5f), 2.1f, white(0.85f * (1.f - std::min(1.f, lift))));
 
         // notification badge (macOS red bubble)
         if (it.badge > 0) {
@@ -340,7 +475,22 @@ void Dock::paint(Canvas& c) {
             c.fill_circle(p, 7.f, black(0.2f));
             c.fill_circle(p, 6.f, rgba(0xFF3B30));
         }
+    };
+    // Carried (or just dropped) icon: its free slot below everything, the icon itself above the others.
+    int front = -1;
+    for (size_t i = 0; i < items_.size(); ++i)
+        if (items_[i].lift.value() > 0.01f && (front < 0 || items_[i].id == dragId_)) front = (int)i;
+    if (front >= 0) {
+        auto& it = items_[front];
+        float lift = std::min(1.f, it.lift.value());
+        float gx = W / 2 + gapX_.value(), half = kIcon / 2 - 1.f, gb = barBottom - 9.f;
+        D2D1_RECT_F gap = D2D1::RectF(gx - half, gb - 2 * half, gx + half, gb);
+        c.fill_rrect(gap, 13.f, white(0.08f * lift));
+        c.stroke_rrect(inset(gap, 0.5f, 0.5f), 12.5f, white(0.24f * lift), 1.f);
     }
+    for (size_t i = 0; i < items_.size(); ++i)
+        if ((int)i != front) draw_item(i);
+    if (front >= 0) draw_item((size_t)front);
 
     // Name label above the hovered icon (hidden while a preview panel is showing).
     if (hot_ >= 0 && hot_ < (int)items_.size() && !preview_->is_open() && hover_.value() > 0.5f) {
@@ -349,7 +499,7 @@ void Dock::paint(Canvas& c) {
             TextStyle ls = ts(13.f, gfx::Weight::Medium, white(), HAlign::Center);
             float lw = c.measure(it.name, ls).width + 22.f;
             float top = barBottom - 8.f - kIcon * it.scale - 38.f;
-            float cx = std::clamp(it.x + it.w / 2, lw / 2 + 2, W - lw / 2 - 2);
+            float cx = std::clamp(it.centre(), lw / 2 + 2, W - lw / 2 - 2);
             D2D1_RECT_F lr = D2D1::RectF(cx - lw / 2, top, cx + lw / 2, top + 26.f);
             c.fill_rrect(lr, 8.f, rgba(0x1E1E22, 0.92f));
             c.stroke_rrect(inset(lr, 0.5f, 0.5f), 7.5f, white(0.12f), 1.f);
@@ -420,7 +570,7 @@ void Dock::update_visibility(ULONGLONG now) {
             } else {
                 edgeSince_ = 0;
             }
-        } else if (over || pressed_ >= 0) {
+        } else if (over || pressed_ >= 0 || dragging_) {
             leaveSince_ = 0;
         } else {
             if (!leaveSince_) leaveSince_ = now;
@@ -434,7 +584,7 @@ void Dock::update_visibility(ULONGLONG now) {
         revealed_ = false;
         edgeSince_ = leaveSince_ = 0;
     }
-    bool visible = want || revealed_ || debugPin_;
+    bool visible = want || revealed_ || debugPin_ || dragging_;
     if (visible && !shown()) show(false);
     if (show_.target() != (visible ? 1.f : 0.f)) {
         show_.set(visible ? 1.f : 0.f);
@@ -459,7 +609,12 @@ bool Dock::tick(float dt) {
     for (auto& it : items_) {
         moving |= it.appear.step(dt);
         moving |= it.bounce.step(dt);
+        moving |= it.shift.step(dt);
+        moving |= it.lift.step(dt);
+        moving |= it.rise.step(dt);
     }
+    if (dragging_) gapX_.set(rest_centre(dragSlot_) - winW_ / 2);
+    moving |= gapX_.step(dt);
     // Hover preview: rest on a running app.
     if (settings().dockPreviews && hot_ >= 0 && hot_ < (int)items_.size() && pressed_ < 0) {
         auto& it = items_[hot_];
@@ -473,7 +628,7 @@ bool Dock::tick(float dt) {
         }
     }
     // Shrink the window once the pointer has left and magnification settled.
-    if (expanded_ && !mouse_inside() && hover_.value() < 0.01f && !preview_->is_open()) resize_window(false);
+    if (expanded_ && !mouse_inside() && !dragging_ && !moving && hover_.value() < 0.01f && !preview_->is_open()) resize_window(false);
     if (!moving && show_.value() < 0.01f && shown() && show_.target() < 0.5f) hide();
     if (moving) invalidate();
     return moving;
@@ -483,6 +638,13 @@ void Dock::on_mouse_move(float x, float y) {
     if (!expanded_) resize_window(true);
     // Window grew upwards: y is relative to the new top, the next move event will be exact.
     mouseX_ = x;
+    if (!dragging_ && pressed_ >= 0 && GetCapture() == hwnd_ &&
+        std::hypot(x - pressX_, height() - y - pressUp_) >= kDragStart)
+        begin_drag(x, y);
+    if (dragging_) {
+        drag_to(x, y);
+        return;
+    }
     // Magnify only while the pointer is near the bar, not in the empty headroom above it.
     float barTop = height() - kBottom - kBarH;
     bool nearBar = y >= barTop - kIcon * (kMag - 1.f) - 8.f;
@@ -496,15 +658,22 @@ void Dock::on_mouse_move(float x, float y) {
 }
 
 void Dock::on_mouse_leave() {
+    if (dragging_) return; // the pointer may wander off, the icon stays in hand
     mouseX_ = -1;
     hot_ = -1;
-    pressed_ = -1;
+    if (GetCapture() != hwnd_) pressed_ = -1;
     hover_.set(0.f);
     invalidate();
 }
 
 void Dock::on_mouse_down(float x, float y, int button) {
+    if (dragging_) { // a right click calls the move off
+        end_drag(false);
+        return;
+    }
     pressed_ = item_at(x, y);
+    pressX_ = x;
+    pressUp_ = height() - y;
     if (pressed_ >= 0 && button == 1) {
         auto& it = items_[pressed_];
         if (it.kind == Item::App) open_preview(pressed_, true);
@@ -514,6 +683,11 @@ void Dock::on_mouse_down(float x, float y, int button) {
 }
 
 void Dock::on_mouse_up(float x, float y, int button) {
+    releasing_ = false;
+    if (dragging_) {
+        if (button == 0) end_drag(true);
+        return;
+    }
     int id = item_at(x, y);
     int p = pressed_;
     pressed_ = -1;
@@ -526,6 +700,17 @@ HCURSOR Dock::cursor_at(float, float) { return LoadCursorW(nullptr, IDC_ARROW); 
 LRESULT Dock::on_message(UINT msg, WPARAM wp, LPARAM lp, bool& handled) {
     if (App::get().apps.handle_message(msg, wp, lp)) {
         handled = true;
+        return 0;
+    }
+    if (msg == WM_LBUTTONUP) releasing_ = true; // Surface gives the capture back, then calls on_mouse_up()
+    if (msg == WM_CAPTURECHANGED && !releasing_) {
+        end_drag(false);
+        pressed_ = -1;
+        invalidate();
+    }
+    if (msg == WM_HOTKEY && wp == kEscHotkey) {
+        handled = true;
+        end_drag(false);
         return 0;
     }
     if (msg == appbarMsg_ && appbarMsg_) {

@@ -1309,15 +1309,6 @@ struct Apps::Impl {
         return name;
     }
 
-    int pinned_count() const {
-        int count = 0;
-        for (const auto& e : entries) {
-            if (!e.pinned) break;
-            ++count;
-        }
-        return count;
-    }
-
     std::optional<size_t> find_entry_by_id(const std::wstring& appId) const {
         for (size_t i = 0; i < entries.size(); ++i) {
             if (entries[i].id == appId) return i;
@@ -1566,7 +1557,7 @@ struct Apps::Impl {
     void save_pins_async() {
         std::vector<PinRecord> snapshot;
         for (const auto& e : entries) {
-            if (!e.pinned) break;
+            if (!e.pinned) continue;
             PinRecord rec;
             rec.id = e.id;
             rec.name = e.name;
@@ -2054,26 +2045,16 @@ void Apps::set_pinned(const std::wstring& appId, bool pinned) {
         auto& entries = d->entries;
         if (entries[idx].pinned == pinned) return;
 
-        const size_t pinCount = static_cast<size_t>(d->pinned_count());
-
+        // The app keeps its place in the dock either way.
         if (pinned) {
             entries[idx].pinned = true;
             if (entries[idx].launchPath.empty() && !entries[idx].exePath.empty()) {
                 entries[idx].launchPath = entries[idx].exePath;
             }
-            if (idx > pinCount) {
-                std::rotate(entries.begin() + static_cast<ptrdiff_t>(pinCount),
-                            entries.begin() + static_cast<ptrdiff_t>(idx),
-                            entries.begin() + static_cast<ptrdiff_t>(idx) + 1);
-            }
         } else {
             entries[idx].pinned = false;
             if (entries[idx].windows.empty()) {
                 entries.erase(entries.begin() + static_cast<ptrdiff_t>(idx));
-            } else if (idx + 1 < pinCount) {
-                std::rotate(entries.begin() + static_cast<ptrdiff_t>(idx),
-                            entries.begin() + static_cast<ptrdiff_t>(idx) + 1,
-                            entries.begin() + static_cast<ptrdiff_t>(pinCount));
             }
         }
 
@@ -2086,37 +2067,28 @@ void Apps::set_pinned(const std::wstring& appId, bool pinned) {
     }
 }
 
-void Apps::move_pinned(const std::wstring& appId, int newIndex) {
+void Apps::move(const std::wstring& appId, int newIndex) {
     try {
-        const int pinCount = d->pinned_count();
-        if (pinCount <= 1) return;
-
         auto idxOpt = d->find_entry_by_id(appId);
         if (!idxOpt) return;
 
-        const int cur = static_cast<int>(*idxOpt);
-        if (cur >= pinCount || !d->entries[*idxOpt].pinned) return;
-
-        const int target = std::clamp(newIndex, 0, pinCount - 1);
+        auto& entries = d->entries;
+        const ptrdiff_t cur = static_cast<ptrdiff_t>(*idxOpt);
+        const ptrdiff_t target = std::clamp<ptrdiff_t>(newIndex, 0, static_cast<ptrdiff_t>(entries.size()) - 1);
         if (target == cur) return;
 
-        auto& entries = d->entries;
         if (target < cur) {
-            std::rotate(entries.begin() + target,
-                        entries.begin() + cur,
-                        entries.begin() + cur + 1);
+            std::rotate(entries.begin() + target, entries.begin() + cur, entries.begin() + cur + 1);
         } else {
-            std::rotate(entries.begin() + cur,
-                        entries.begin() + cur + 1,
-                        entries.begin() + target + 1);
+            std::rotate(entries.begin() + cur, entries.begin() + cur + 1, entries.begin() + target + 1);
         }
 
         d->save_pins_async();
         d->schedule_notify();
     } catch (const std::exception& ex) {
-        ADA_LOG(L"Apps::move_pinned exception: %hs", ex.what());
+        ADA_LOG(L"Apps::move exception: %hs", ex.what());
     } catch (...) {
-        ADA_LOG(L"Apps::move_pinned unknown exception");
+        ADA_LOG(L"Apps::move unknown exception");
     }
 }
 
