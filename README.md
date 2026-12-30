@@ -42,7 +42,7 @@ menu bar, dynamic island, control center, dock and launcher, while staying near 
 - **Dock**: pinned and running apps, drag to reorder, notification badges, magnification, live window previews,
   show-desktop sliver.
 - **Launcher**: Start menu replacement with pinned apps, all apps, recommendations and search across
-  apps, settings and files; opens with the Win key.
+  apps, settings and files (names of files and folders on all local drives); opens with the Win key.
 - **Focus timer**: pomodoro widget with focus/break sessions and selectable alarm sounds.
 - **Panels**: sound output, Wi-Fi networks, Bluetooth devices, battery, calendar with notes.
 - **Liquid glass** rendering, Turkish and English UI, light/dark settings window.

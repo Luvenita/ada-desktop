@@ -74,7 +74,7 @@ public:
     std::vector<int> recently_installed(int n) const;
     const std::vector<CatalogFile>& recent_files() const; // newest first, at most 12
 
-    // Search: apps, Settings pages, recent files, a "run command" result when the query looks like a
+    // Search: apps, Settings pages, files and folders by name (file-index.h), a "run command" result when the query looks like a
     // path / command, and always one final Web result. Sorted by score, at most `max` items.
     std::vector<SearchResult> search(std::wstring_view query, int max) const;
 

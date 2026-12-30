@@ -47,7 +47,7 @@ Current features:
 | Island | `features/island` | dynamic island, now playing, lyrics (`api/lyrics`), file shelf (`api/shelf`) |
 | Control center | `features/control-center` | tile grid, sliders, edit mode, quick note, Do Not Disturb (`api/focus-assist`) |
 | Dock | `features/dock` | dock, drag to reorder, badges, live window previews, show-desktop sliver |
-| Launcher | `features/launcher` | Start menu replacement, search, app/file catalog (`api/catalog`) |
+| Launcher | `features/launcher` | Start menu replacement, search, app/file catalog (`api/catalog`), file name index (`api/file-index`) |
 | Focus timer | `features/focus-timer` | pomodoro widget, alarm sounds (`api/alarm-sounds`) |
 | Panels | `features/panels` | popovers under the menu bar: sound, Wi-Fi, Bluetooth, battery, calendar + notes (`api/notes`) |
 | Settings | `features/settings` | settings window |

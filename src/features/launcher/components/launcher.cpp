@@ -206,8 +206,17 @@ void Launcher::catalog_changed() {
     if (!open_) return;
     if (allApps_) build_rows();
     if (!search_.text.empty()) {
+        // Icons and file names arrive while the list is in use: stay on the item chosen with the arrow keys.
+        const int before = sel_;
+        const sys::SearchResult chosen = before > 0 && before < (int)results_.size() ? results_[before] : sys::SearchResult{};
         lastQuery_.clear();
         update_search();
+        if (before > 0) {
+            auto it = std::find_if(results_.begin(), results_.end(), [&](const sys::SearchResult& r) {
+                return r.kind == chosen.kind && r.app == chosen.app && r.title == chosen.title && r.target == chosen.target;
+            });
+            if (it != results_.end()) sel_ = (int)(it - results_.begin());
+        }
     }
     build_recs();
     invalidate();
